@@ -21,6 +21,7 @@ dev = [
     "httpx>=0.27",
     "ruff>=0.6",
     "mypy>=1.11",
+    "import-linter>=2.1",
 ]
 
 [build-system]
@@ -54,3 +55,56 @@ addopts = "--strict-markers"
 markers = [
     "db: needs the docker-compose Postgres (skipped by the Stop hook via -m 'not db')",
 ]
+
+# Layer rules from CLAUDE.md, enforced by `lint-imports`.
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: api/workers -> services -> repositories -> db -> domain"
+type = "layers"
+layers = [
+    "app.api | app.workers",
+    "app.services",
+    "app.repositories",
+    "app.db",
+    "app.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "domain is pure Python: no other app layer, no frameworks"
+type = "forbidden"
+source_modules = ["app.domain"]
+forbidden_modules = [
+    "app.api", "app.services", "app.repositories", "app.db", "app.adapters",
+    "app.workers", "app.core",
+    "fastapi", "starlette", "sqlalchemy", "alembic", "pydantic", "pydantic_settings",
+]
+
+[[tool.importlinter.contracts]]
+name = "api and workers do not skip the service layer"
+type = "forbidden"
+source_modules = ["app.api", "app.workers"]
+forbidden_modules = ["app.repositories", "app.db", "app.adapters", "sqlalchemy"]
+# Dependency wiring in app.core reaches these indirectly; only direct imports are banned.
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "services use ports, not adapters, the DB layer or HTTP"
+type = "forbidden"
+source_modules = ["app.services"]
+forbidden_modules = ["app.adapters", "app.db", "fastapi", "starlette"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "repositories know nothing about HTTP"
+type = "forbidden"
+source_modules = ["app.repositories"]
+forbidden_modules = ["fastapi", "starlette"]
+
+[[tool.importlinter.contracts]]
+name = "adapters implement ports and import nothing above them"
+type = "forbidden"
+source_modules = ["app.adapters"]
+forbidden_modules = ["app.api", "app.services", "app.repositories", "app.db", "app.workers"]

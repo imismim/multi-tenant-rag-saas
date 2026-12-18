@@ -48,13 +48,13 @@ Deliverables:
       "Stop": [
         { "hooks": [
           { "type": "command",
-            "command": "(ruff check . && ruff format --check . && mypy app/ && pytest -q -m 'not db') 1>&2 || exit 2" }
+            "command": "(ruff check . && ruff format --check . && lint-imports && mypy app/ && pytest -q -m 'not db') 1>&2 || exit 2" }
         ] }
       ]
     }
   }
   ```
-- Optional: `import-linter` contract enforcing the layer rules, added to the full check.
+- `import-linter` contracts enforcing the layer rules (`lint-imports`), part of the full check.
 
 Definition of done: `docker compose up -d` works, `GET /health` returns 200, CI is green.
 
