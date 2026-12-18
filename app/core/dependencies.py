@@ -1,0 +1,100 @@
+"""Wiring: builds the app's long-lived resources and the per-request objects.
+
+Concrete adapters are chosen here and nowhere else.
+"""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Annotated
+
+from fastapi import Depends, Request
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.adapters.redis_refresh_token_store import RedisRefreshTokenStore
+from app.core.config import Settings
+from app.core.security import AccessTokenCodec, PasswordHasher
+from app.db.session import create_engine, create_session_factory
+from app.domain.ports import RefreshTokenStore
+from app.repositories.users import UserRepository
+from app.services.auth import AuthService
+from app.services.refresh_tokens import RefreshTokenService
+
+
+@dataclass(frozen=True)
+class AppResources:
+    """Created once per app by `create_app`, closed by its lifespan."""
+
+    settings: Settings
+    engine: AsyncEngine
+    session_factory: async_sessionmaker[AsyncSession]
+    redis: Redis
+    password_hasher: PasswordHasher
+    access_tokens: AccessTokenCodec
+
+    async def aclose(self) -> None:
+        await self.redis.aclose()
+        await self.engine.dispose()
+
+
+def build_resources(settings: Settings) -> AppResources:
+    engine = create_engine(settings.database_url)  # connects lazily
+    return AppResources(
+        settings=settings,
+        engine=engine,
+        session_factory=create_session_factory(engine),
+        redis=Redis.from_url(settings.redis_url, decode_responses=True),  # connects lazily
+        password_hasher=PasswordHasher(),
+        access_tokens=AccessTokenCodec(
+            secret=settings.jwt_secret.get_secret_value(),
+            algorithm=settings.jwt_algorithm,
+            ttl=timedelta(minutes=settings.access_token_ttl_minutes),
+        ),
+    )
+
+
+def get_resources(request: Request) -> AppResources:
+    resources = request.app.state.resources
+    assert isinstance(resources, AppResources)
+    return resources
+
+
+Resources = Annotated[AppResources, Depends(get_resources)]
+
+
+async def get_session(resources: Resources) -> AsyncIterator[AsyncSession]:
+    """One session (one transaction) per request, committed if the endpoint succeeds.
+
+    Use with `Depends(get_session, scope="function")` so the commit happens before the
+    response is sent; a failed commit then becomes an error response, not a lost write.
+    """
+    async with resources.session_factory() as session:
+        yield session
+        await session.commit()
+
+
+Session = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+def get_access_token_codec(resources: Resources) -> AccessTokenCodec:
+    return resources.access_tokens
+
+
+def get_refresh_token_store(resources: Resources) -> RefreshTokenStore:
+    ttl = timedelta(days=resources.settings.refresh_token_ttl_days)
+    return RedisRefreshTokenStore(resources.redis, ttl=ttl)
+
+
+def get_auth_service(
+    session: Session,
+    resources: Resources,
+    refresh_store: Annotated[RefreshTokenStore, Depends(get_refresh_token_store)],
+) -> AuthService:
+    return AuthService(
+        users=UserRepository(session),
+        password_hasher=resources.password_hasher,
+        access_tokens=resources.access_tokens,
+        refresh_tokens=RefreshTokenService(refresh_store),
+        password_min_length=resources.settings.password_min_length,
+    )
