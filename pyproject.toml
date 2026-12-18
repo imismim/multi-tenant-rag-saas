@@ -6,12 +6,15 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
-    "pydantic>=2.8",
+    "pydantic[email]>=2.8",
     "pydantic-settings>=2.4",
     "sqlalchemy[asyncio]>=2.0.30",
     "asyncpg>=0.29",
     "alembic>=1.13",
     "pgvector>=0.3",
+    "argon2-cffi>=23.1",
+    "pyjwt>=2.9",
+    "redis>=5.2",
 ]
 
 [project.optional-dependencies]
@@ -53,7 +56,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "--strict-markers"
 markers = [
-    "db: needs the docker-compose Postgres (skipped by the Stop hook via -m 'not db')",
+    "db: needs docker-compose services, Postgres or Redis (skipped by the Stop hook via -m 'not db')",
 ]
 
 # Layer rules from CLAUDE.md, enforced by `lint-imports`.
