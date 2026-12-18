@@ -1,4 +1,15 @@
 services:
+  web:
+    build: .
+    environment:
+      APP_ENV: local
+      DATABASE_URL: postgresql+asyncpg://rag:rag@db:5432/rag
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
   db:
     image: pgvector/pgvector:pg16
     environment:
