@@ -31,6 +31,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
+      - run: lint-imports
       - run: mypy app/
       - name: Migrations apply and roll back
         run: alembic upgrade head && alembic downgrade base && alembic upgrade head
