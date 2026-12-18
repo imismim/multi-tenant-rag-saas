@@ -26,3 +26,9 @@ class ConflictError(DomainError):
     """The request conflicts with existing state (e.g. an email already registered)."""
 
     default_code = "conflict"
+
+
+class InvalidInputError(DomainError):
+    """Input is well-formed but breaks a business rule (e.g. password policy)."""
+
+    default_code = "validation_error"
