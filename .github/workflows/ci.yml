@@ -28,6 +28,8 @@ jobs:
     env:
       APP_ENV: test
       DATABASE_URL: postgresql+asyncpg://rag:rag@localhost:5432/rag
+      # CI's database is throwaway, so DB tests may share it.
+      TEST_DATABASE_URL: postgresql+asyncpg://rag:rag@localhost:5432/rag
       REDIS_URL: redis://localhost:6379/0
       # Throwaway value for CI only; not used anywhere else.
       JWT_SECRET: ci-only-secret-0123456789abcdefghijklmnop

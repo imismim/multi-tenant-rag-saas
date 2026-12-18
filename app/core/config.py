@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     database_url: str
     redis_url: str
+    # Dedicated database for tests marked `db`; each test runs in a rolled-back transaction.
+    test_database_url: str | None = None
 
     # Auth
     jwt_secret: SecretStr = Field(min_length=JWT_SECRET_MIN_LENGTH)
