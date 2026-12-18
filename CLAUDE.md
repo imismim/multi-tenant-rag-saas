@@ -7,7 +7,8 @@ with citations. Documents are indexed asynchronously (Celery); answers use hybri
 ## Commands
 - Install: `pip install -e ".[dev]"`
 - Infra (Postgres+pgvector, Redis, RabbitMQ): `docker compose up -d db redis rabbitmq`
-- Run API: `uvicorn app.main:app --reload`
+- Env: `cp .env.example .env` (all config, including docker compose, comes from `.env`)
+- Run API: `uvicorn app.main:create_app --factory --reload` ; in Docker: `docker compose up -d --build web`
 - Run worker: `celery -A app.workers.celery_app worker -l info`
 - Migrations: `alembic upgrade head` ; new: `alembic revision --autogenerate -m "<msg>"`
 - Tests (all): `pytest -q` ; single file: `pytest path/to/test_x.py -q` ; single test: `pytest path/to/test_x.py::test_name -q`
