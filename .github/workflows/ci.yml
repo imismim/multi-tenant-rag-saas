@@ -19,9 +19,18 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U rag -d rag"
           --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       APP_ENV: test
       DATABASE_URL: postgresql+asyncpg://rag:rag@localhost:5432/rag
+      REDIS_URL: redis://localhost:6379/0
+      # Throwaway value for CI only; not used anywhere else.
+      JWT_SECRET: ci-only-secret-0123456789abcdefghijklmnop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
