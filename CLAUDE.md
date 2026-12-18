@@ -14,7 +14,8 @@ with citations. Documents are indexed asynchronously (Celery); answers use hybri
 - Tests (all): `pytest -q` ; single file: `pytest path/to/test_x.py -q` ; single test: `pytest path/to/test_x.py::test_name -q`
 - Lint + format check: `ruff check . && ruff format --check .`
 - Types: `mypy app/`
-- Full check (run before declaring any task done): `ruff check . && ruff format --check . && mypy app/ && pytest -q`
+- Layer rules: `lint-imports` (contracts in `pyproject.toml`; never loosen a contract to make it pass)
+- Full check (run before declaring any task done): `ruff check . && ruff format --check . && lint-imports && mypy app/ && pytest -q`
 - Tests without the DB (used by the Stop hook): `pytest -q -m "not db"`
 - Retrieval evals: `python -m evals.run` (exists from Phase 6 on; must not regress, see "Retrieval")
 
