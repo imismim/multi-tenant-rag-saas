@@ -94,8 +94,11 @@ async def get_session(resources: Resources) -> AsyncIterator[AsyncSession]:
             yield session
             await session.commit()
         except BaseException:
-            await session.rollback()
-            await hooks.rolled_back()
+            try:
+                await session.rollback()
+            finally:
+                # Also when the rollback fails (e.g. the connection dropped mid-commit).
+                await hooks.rolled_back()
             raise
         await hooks.committed()
 

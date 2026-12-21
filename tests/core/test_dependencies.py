@@ -88,6 +88,26 @@ async def test_after_rollback_hooks_run_when_the_commit_fails(
     assert recorder.events == ["rollback"]
 
 
+async def test_after_rollback_hooks_run_even_if_the_rollback_fails(
+    resources: AppResources, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dropped connection can break the rollback too; stored files must still be removed."""
+    recorder = Recorder()
+    generator, session = await start(resources)
+    get_transaction_hooks(session).after_rollback(recorder.hook("rollback"))
+
+    async def lost_connection() -> None:
+        raise ConnectionError("lost the database")
+
+    monkeypatch.setattr(session, "commit", lost_connection)
+    monkeypatch.setattr(session, "rollback", lost_connection)
+
+    with pytest.raises(ConnectionError):
+        await anext(generator)
+
+    assert recorder.events == ["rollback"]
+
+
 async def test_each_session_has_its_own_hooks(resources: AppResources) -> None:
     _, first = await start(resources)
     _, second = await start(resources)
