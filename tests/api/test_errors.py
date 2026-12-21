@@ -6,7 +6,14 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel
 
 from app.api.errors import register_exception_handlers
-from app.domain.errors import AuthenticationError, ConflictError, DomainError, InvalidInputError
+from app.domain.errors import (
+    AuthenticationError,
+    ConflictError,
+    DomainError,
+    InvalidInputError,
+    NotFoundError,
+    PermissionDeniedError,
+)
 
 
 class Payload(BaseModel):
@@ -21,6 +28,9 @@ def make_app() -> FastAPI:
         "token": AuthenticationError("Bad token.", code="invalid_token"),
         "conflict": ConflictError("Email taken.", code="email_taken"),
         "invalid": InvalidInputError("Password too short."),
+        "not_found": NotFoundError("Workspace not found."),
+        "user_not_found": NotFoundError("No such user.", code="user_not_found"),
+        "forbidden": PermissionDeniedError("Owners only."),
         "unmapped": DomainError("Something domain-specific."),
     }
 
@@ -49,6 +59,9 @@ async def client() -> AsyncIterator[AsyncClient]:
         ("token", 401, "invalid_token", "Bad token."),
         ("conflict", 409, "email_taken", "Email taken."),
         ("invalid", 422, "validation_error", "Password too short."),
+        ("not_found", 404, "not_found", "Workspace not found."),
+        ("user_not_found", 404, "user_not_found", "No such user."),
+        ("forbidden", 403, "forbidden", "Owners only."),
     ],
 )
 async def test_domain_errors_map_to_status_and_body(

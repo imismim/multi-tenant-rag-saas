@@ -17,9 +17,13 @@ from app.core.config import Settings
 from app.core.security import AccessTokenCodec, PasswordHasher
 from app.db.session import create_engine, create_session_factory
 from app.domain.ports import RefreshTokenStore
+from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
+from app.repositories.workspaces import WorkspaceRepository
 from app.services.auth import AuthService
+from app.services.memberships import MembershipService
 from app.services.refresh_tokens import RefreshTokenService
+from app.services.workspaces import WorkspaceService
 
 
 @dataclass(frozen=True)
@@ -97,4 +101,16 @@ def get_auth_service(
         access_tokens=resources.access_tokens,
         refresh_tokens=RefreshTokenService(refresh_store),
         password_min_length=resources.settings.password_min_length,
+    )
+
+
+def get_workspace_service(session: Session) -> WorkspaceService:
+    return WorkspaceService(
+        workspaces=WorkspaceRepository(session), memberships=MembershipRepository(session)
+    )
+
+
+def get_membership_service(session: Session) -> MembershipService:
+    return MembershipService(
+        memberships=MembershipRepository(session), users=UserRepository(session)
     )

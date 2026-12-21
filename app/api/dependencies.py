@@ -1,12 +1,15 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.dependencies import get_access_token_codec
+from app.core.dependencies import get_access_token_codec, get_workspace_service
 from app.core.security import AccessTokenCodec
+from app.domain.entities import Membership, WorkspaceRole
 from app.domain.errors import AuthenticationError
+from app.services.workspaces import WorkspaceService
 
 # auto_error=False: a missing token becomes our 401 body instead of FastAPI's 403.
 _bearer = HTTPBearer(auto_error=False)
@@ -23,3 +26,20 @@ def get_current_user_id(
 
 
 CurrentUserId = Annotated[uuid.UUID, Depends(get_current_user_id)]
+
+
+def require_role(min_role: WorkspaceRole) -> Callable[..., Awaitable[Membership]]:
+    """Dependency for routes under `/workspaces/{workspace_id}`: the caller's membership.
+
+    Non-members get 404 and members below `min_role` get 403; the service decides,
+    this dependency never queries the database itself.
+    """
+
+    async def dependency(
+        workspace_id: uuid.UUID,
+        user_id: CurrentUserId,
+        workspaces: Annotated[WorkspaceService, Depends(get_workspace_service)],
+    ) -> Membership:
+        return await workspaces.authorize(workspace_id, user_id, min_role)
+
+    return dependency
