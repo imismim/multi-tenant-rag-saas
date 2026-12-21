@@ -12,6 +12,10 @@ services:
       ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
       PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
+      STORAGE_ROOT: /data/storage
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-20971520}
+    volumes:
+      - storage:/data/storage
     ports:
       - "${WEB_PORT:-8000}:8000"
     depends_on:
@@ -64,3 +68,4 @@ services:
 
 volumes:
   pgdata:
+  storage:

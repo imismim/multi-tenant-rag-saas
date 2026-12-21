@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,6 +25,19 @@ def test_auth_defaults_match_the_spec() -> None:
     assert settings.access_token_ttl_minutes == 30
     assert settings.refresh_token_ttl_days == 30
     assert settings.password_min_length == 12
+
+
+def test_upload_defaults_match_the_spec() -> None:
+    settings = make_settings()
+
+    assert settings.storage_root == Path("var/storage")
+    assert settings.max_upload_bytes == 20 * 1024 * 1024
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_max_upload_bytes_must_be_positive(value: int) -> None:
+    with pytest.raises(ValidationError, match="max_upload_bytes"):
+        make_settings(max_upload_bytes=value)
 
 
 def test_jwt_secret_is_not_exposed_in_repr() -> None:
