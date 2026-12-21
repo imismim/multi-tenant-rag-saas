@@ -12,7 +12,9 @@ from app.domain.errors import (
     DomainError,
     InvalidInputError,
     NotFoundError,
+    PayloadTooLargeError,
     PermissionDeniedError,
+    UnsupportedMediaTypeError,
 )
 
 
@@ -31,6 +33,8 @@ def make_app() -> FastAPI:
         "not_found": NotFoundError("Workspace not found."),
         "user_not_found": NotFoundError("No such user.", code="user_not_found"),
         "forbidden": PermissionDeniedError("Owners only."),
+        "too_large": PayloadTooLargeError("File too large."),
+        "unsupported": UnsupportedMediaTypeError("Only PDF."),
         "unmapped": DomainError("Something domain-specific."),
     }
 
@@ -62,6 +66,8 @@ async def client() -> AsyncIterator[AsyncClient]:
         ("not_found", 404, "not_found", "Workspace not found."),
         ("user_not_found", 404, "user_not_found", "No such user."),
         ("forbidden", 403, "forbidden", "Owners only."),
+        ("too_large", 413, "file_too_large", "File too large."),
+        ("unsupported", 415, "unsupported_file_type", "Only PDF."),
     ],
 )
 async def test_domain_errors_map_to_status_and_body(

@@ -47,3 +47,15 @@ class InvalidInputError(DomainError):
     """Input is well-formed but breaks a business rule (e.g. password policy)."""
 
     default_code = "validation_error"
+
+
+class PayloadTooLargeError(DomainError):
+    """An uploaded file (or the request carrying it) exceeds the size limit."""
+
+    default_code = "file_too_large"
+
+
+class UnsupportedMediaTypeError(DomainError):
+    """An uploaded file's extension is not accepted, or its content does not match it."""
+
+    default_code = "unsupported_file_type"

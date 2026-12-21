@@ -3,6 +3,7 @@
 Concrete adapters are chosen here and nowhere else.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -12,18 +13,24 @@ from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.adapters.local_file_storage import LocalFileStorage
 from app.adapters.redis_refresh_token_store import RedisRefreshTokenStore
 from app.core.config import Settings
 from app.core.security import AccessTokenCodec, PasswordHasher
 from app.db.session import create_engine, create_session_factory
-from app.domain.ports import RefreshTokenStore
+from app.domain.ports import FileStorage, RefreshTokenStore
+from app.repositories.documents import DocumentRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
 from app.repositories.workspaces import WorkspaceRepository
 from app.services.auth import AuthService
+from app.services.documents import DocumentService
 from app.services.memberships import MembershipService
 from app.services.refresh_tokens import RefreshTokenService
+from app.services.transaction import TransactionHooks
 from app.services.workspaces import WorkspaceService
+
+_HOOKS_KEY = "transaction_hooks"
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,11 @@ class AppResources:
     redis: Redis
     password_hasher: PasswordHasher
     access_tokens: AccessTokenCodec
+    file_storage: FileStorage
+
+    async def start(self) -> None:
+        """Fail at startup, not on the first upload, if the storage root cannot be created."""
+        await asyncio.to_thread(self.settings.storage_root.mkdir, parents=True, exist_ok=True)
 
     async def aclose(self) -> None:
         await self.redis.aclose()
@@ -55,6 +67,7 @@ def build_resources(settings: Settings) -> AppResources:
             algorithm=settings.jwt_algorithm,
             ttl=timedelta(minutes=settings.access_token_ttl_minutes),
         ),
+        file_storage=LocalFileStorage(settings.storage_root),
     )
 
 
@@ -72,13 +85,32 @@ async def get_session(resources: Resources) -> AsyncIterator[AsyncSession]:
 
     Use with `Depends(get_session, scope="function")` so the commit happens before the
     response is sent; a failed commit then becomes an error response, not a lost write.
+    Afterwards runs the session's `TransactionHooks` for the outcome.
     """
     async with resources.session_factory() as session:
-        yield session
-        await session.commit()
+        hooks = TransactionHooks()
+        session.info[_HOOKS_KEY] = hooks
+        try:
+            yield session
+            await session.commit()
+        except BaseException:
+            try:
+                await session.rollback()
+            finally:
+                # Also when the rollback fails (e.g. the connection dropped mid-commit).
+                await hooks.rolled_back()
+            raise
+        await hooks.committed()
 
 
 Session = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+def get_transaction_hooks(session: Session) -> TransactionHooks:
+    """The hooks of the request's transaction (the one `get_session` opened)."""
+    hooks = session.info[_HOOKS_KEY]
+    assert isinstance(hooks, TransactionHooks)
+    return hooks
 
 
 def get_access_token_codec(resources: Resources) -> AccessTokenCodec:
@@ -113,4 +145,17 @@ def get_workspace_service(session: Session) -> WorkspaceService:
 def get_membership_service(session: Session) -> MembershipService:
     return MembershipService(
         memberships=MembershipRepository(session), users=UserRepository(session)
+    )
+
+
+def get_document_service(
+    session: Session,
+    resources: Resources,
+    hooks: Annotated[TransactionHooks, Depends(get_transaction_hooks)],
+) -> DocumentService:
+    return DocumentService(
+        documents=DocumentRepository(session),
+        storage=resources.file_storage,
+        hooks=hooks,
+        max_upload_bytes=resources.settings.max_upload_bytes,
     )

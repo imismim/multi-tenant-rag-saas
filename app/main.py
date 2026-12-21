@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, health, members, workspaces
+from app.api import auth, documents, health, members, workspaces
 from app.api.errors import register_exception_handlers
 from app.core.config import Settings, get_settings
 from app.core.dependencies import AppResources, build_resources
@@ -21,8 +21,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
         current: AppResources = app.state.resources
+        await current.start()
+        yield
         await current.aclose()
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -32,4 +33,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(workspaces.router)
     app.include_router(members.router)
+    app.include_router(documents.router)
     return app

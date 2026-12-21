@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -30,6 +31,13 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = Field(default=30, gt=0)
     refresh_token_ttl_days: int = Field(default=30, gt=0)
     password_min_length: int = Field(default=12, gt=0)
+
+    # Documents
+    # Uploaded files live under `<storage_root>/<workspace_id>/<document_id>`.
+    # A relative path resolves from the working directory.
+    storage_root: Path = Path("var/storage")
+    # Size of the file itself, not of the multipart request body.
+    max_upload_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
 
 
 @lru_cache
