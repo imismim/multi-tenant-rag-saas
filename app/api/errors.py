@@ -12,12 +12,21 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import get_logger
-from app.domain.errors import AuthenticationError, ConflictError, DomainError, InvalidInputError
+from app.domain.errors import (
+    AuthenticationError,
+    ConflictError,
+    DomainError,
+    InvalidInputError,
+    NotFoundError,
+    PermissionDeniedError,
+)
 
 logger = get_logger(__name__)
 
 _STATUS_BY_ERROR: dict[type[DomainError], int] = {
     AuthenticationError: 401,
+    PermissionDeniedError: 403,
+    NotFoundError: 404,
     ConflictError: 409,
     InvalidInputError: 422,
 }

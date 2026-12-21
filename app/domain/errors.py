@@ -22,6 +22,21 @@ class AuthenticationError(DomainError):
     default_code = "invalid_credentials"
 
 
+class NotFoundError(DomainError):
+    """The resource does not exist, or the caller may not know that it exists.
+
+    Non-members get this for anything in a workspace, so ids cannot be probed.
+    """
+
+    default_code = "not_found"
+
+
+class PermissionDeniedError(DomainError):
+    """The caller is a member but their role does not allow the action."""
+
+    default_code = "forbidden"
+
+
 class ConflictError(DomainError):
     """The request conflicts with existing state (e.g. an email already registered)."""
 
