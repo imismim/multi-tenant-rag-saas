@@ -39,7 +39,8 @@ def app(
     hasher: PasswordHasher,
     file_storage: FakeFileStorage,
 ) -> FastAPI:
-    app = create_app(docker_settings)
+    # Policies the tests assert on are pinned, so a local .env cannot change the results.
+    app = create_app(docker_settings.model_copy(update={"password_min_length": 12}))
     resources: AppResources = app.state.resources
     app.state.resources = replace(
         resources,
