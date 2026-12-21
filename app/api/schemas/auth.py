@@ -2,15 +2,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, EmailStr, Field, StringConstraints
+from pydantic import BaseModel, Field
 
+from app.api.schemas.common import Email, Name
 
-def _strip(value: object) -> object:
-    return value.strip() if isinstance(value, str) else value
-
-
-Email = Annotated[EmailStr, BeforeValidator(_strip)]
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 # Minimum length is a config value, enforced by the service; the cap only bounds input size.
 Password = Annotated[str, Field(min_length=1, max_length=1024)]
 
