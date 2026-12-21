@@ -3,6 +3,7 @@
 Concrete adapters are chosen here and nowhere else.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -12,15 +13,18 @@ from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.adapters.local_file_storage import LocalFileStorage
 from app.adapters.redis_refresh_token_store import RedisRefreshTokenStore
 from app.core.config import Settings
 from app.core.security import AccessTokenCodec, PasswordHasher
 from app.db.session import create_engine, create_session_factory
-from app.domain.ports import RefreshTokenStore
+from app.domain.ports import FileStorage, RefreshTokenStore
+from app.repositories.documents import DocumentRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
 from app.repositories.workspaces import WorkspaceRepository
 from app.services.auth import AuthService
+from app.services.documents import DocumentService
 from app.services.memberships import MembershipService
 from app.services.refresh_tokens import RefreshTokenService
 from app.services.transaction import TransactionHooks
@@ -39,6 +43,11 @@ class AppResources:
     redis: Redis
     password_hasher: PasswordHasher
     access_tokens: AccessTokenCodec
+    file_storage: FileStorage
+
+    async def start(self) -> None:
+        """Fail at startup, not on the first upload, if the storage root cannot be created."""
+        await asyncio.to_thread(self.settings.storage_root.mkdir, parents=True, exist_ok=True)
 
     async def aclose(self) -> None:
         await self.redis.aclose()
@@ -58,6 +67,7 @@ def build_resources(settings: Settings) -> AppResources:
             algorithm=settings.jwt_algorithm,
             ttl=timedelta(minutes=settings.access_token_ttl_minutes),
         ),
+        file_storage=LocalFileStorage(settings.storage_root),
     )
 
 
@@ -132,4 +142,17 @@ def get_workspace_service(session: Session) -> WorkspaceService:
 def get_membership_service(session: Session) -> MembershipService:
     return MembershipService(
         memberships=MembershipRepository(session), users=UserRepository(session)
+    )
+
+
+def get_document_service(
+    session: Session,
+    resources: Resources,
+    hooks: Annotated[TransactionHooks, Depends(get_transaction_hooks)],
+) -> DocumentService:
+    return DocumentService(
+        documents=DocumentRepository(session),
+        storage=resources.file_storage,
+        hooks=hooks,
+        max_upload_bytes=resources.settings.max_upload_bytes,
     )

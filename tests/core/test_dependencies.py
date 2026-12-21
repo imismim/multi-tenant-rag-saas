@@ -1,13 +1,20 @@
-"""`get_session` commits or rolls back, then runs the matching transaction hooks. No DB needed."""
+"""App wiring that needs no running services."""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.dependencies import AppResources, get_session, get_transaction_hooks
+from app.core.config import Settings
+from app.core.dependencies import (
+    AppResources,
+    build_resources,
+    get_session,
+    get_transaction_hooks,
+)
 
 
 class Recorder:
@@ -87,3 +94,20 @@ async def test_each_session_has_its_own_hooks(resources: AppResources) -> None:
 
     assert get_transaction_hooks(first) is get_transaction_hooks(first)
     assert get_transaction_hooks(first) is not get_transaction_hooks(second)
+
+
+async def test_start_creates_the_storage_root(tmp_path: Path) -> None:
+    root = tmp_path / "var" / "storage"
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql+asyncpg://unused@localhost/unused",
+        redis_url="redis://localhost:6379/0",
+        jwt_secret="x" * 32,
+        storage_root=root,
+    )
+    resources = build_resources(settings)  # engine and Redis connect lazily
+
+    await resources.start()
+
+    assert root.is_dir()
+    await resources.aclose()

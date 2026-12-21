@@ -1,10 +1,14 @@
 """A user of workspace A gets 404 for anything in workspace B, and B is left untouched."""
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
-from tests.api.conftest import Caller, MakeUser
-from tests.api.helpers import assert_error
+from app.domain.entities import WorkspaceRole
+from tests.api.conftest import AddMember, Caller, MakeUser
+from tests.api.helpers import assert_error, upload
+from tests.fakes import FakeFileStorage
 
 pytestmark = pytest.mark.db
 
@@ -139,3 +143,108 @@ async def test_acting_on_another_tenants_user_through_own_workspace_is_404(
     assert_error(patch, 404, "not_found")
     assert_error(delete, 404, "not_found")
     assert await members_of(client, b, bob) == [bob.email]
+
+
+# --- Documents of another workspace ---
+
+
+@pytest.fixture
+async def documents(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> tuple[str, str]:
+    """Alice's document in A and Bob's document in B."""
+    alice, bob, a, b = tenants
+    doc_a = await upload(client, a, alice.headers, "a.txt", b"Alice's notes")
+    doc_b = await upload(client, b, bob.headers, "b.txt", b"Bob's notes")
+    return doc_a.json()["id"], doc_b.json()["id"]
+
+
+async def bob_can_still_read(client: AsyncClient, bob: Caller, b: str, doc_b: str) -> None:
+    response = await client.get(f"/workspaces/{b}/documents/{doc_b}/file", headers=bob.headers)
+    assert response.content == b"Bob's notes"
+
+
+async def test_documents_of_other_workspace_are_404_for_every_endpoint(
+    client: AsyncClient,
+    tenants: tuple[Caller, Caller, str, str],
+    documents: tuple[str, str],
+) -> None:
+    alice, bob, _, b = tenants
+    _, doc_b = documents
+
+    responses = [
+        await client.get(f"/workspaces/{b}/documents", headers=alice.headers),
+        await client.get(f"/workspaces/{b}/documents/{doc_b}", headers=alice.headers),
+        await client.get(f"/workspaces/{b}/documents/{doc_b}/file", headers=alice.headers),
+        await client.delete(f"/workspaces/{b}/documents/{doc_b}", headers=alice.headers),
+    ]
+
+    for response in responses:
+        assert_error(response, 404, "not_found")
+        assert "Bob" not in response.text
+    await bob_can_still_read(client, bob, b, doc_b)
+
+
+async def test_other_workspaces_document_ids_under_own_workspace_are_404(
+    client: AsyncClient,
+    tenants: tuple[Caller, Caller, str, str],
+    documents: tuple[str, str],
+) -> None:
+    alice, bob, a, b = tenants
+    _, doc_b = documents
+
+    responses = [
+        await client.get(f"/workspaces/{a}/documents/{doc_b}", headers=alice.headers),
+        await client.get(f"/workspaces/{a}/documents/{doc_b}/file", headers=alice.headers),
+        await client.delete(f"/workspaces/{a}/documents/{doc_b}", headers=alice.headers),
+    ]
+
+    for response in responses:
+        assert_error(response, 404, "not_found")
+    await bob_can_still_read(client, bob, b, doc_b)
+
+
+async def test_member_of_both_workspaces_cannot_reach_a_document_through_the_wrong_one(
+    client: AsyncClient,
+    tenants: tuple[Caller, Caller, str, str],
+    documents: tuple[str, str],
+    add_member: AddMember,
+) -> None:
+    _, bob, a, b = tenants
+    _, doc_b = documents
+    await add_member(uuid.UUID(a), bob, WorkspaceRole.MEMBER)
+
+    response = await client.get(f"/workspaces/{a}/documents/{doc_b}", headers=bob.headers)
+
+    assert_error(response, 404, "not_found")
+    await bob_can_still_read(client, bob, b, doc_b)
+
+
+async def test_list_shows_only_own_workspaces_documents(
+    client: AsyncClient,
+    tenants: tuple[Caller, Caller, str, str],
+    documents: tuple[str, str],
+) -> None:
+    alice, _, a, _ = tenants
+    doc_a, _ = documents
+
+    body = (await client.get(f"/workspaces/{a}/documents", headers=alice.headers)).json()
+
+    assert ([d["id"] for d in body["items"]], body["total"]) == ([doc_a], 1)
+
+
+async def test_upload_into_other_workspace_is_404_and_stores_nothing(
+    client: AsyncClient,
+    tenants: tuple[Caller, Caller, str, str],
+    documents: tuple[str, str],
+    file_storage: FakeFileStorage,
+) -> None:
+    alice, bob, _, b = tenants
+    stored_before = dict(file_storage.files)
+
+    response = await upload(client, b, alice.headers, "intruder.txt", b"intruder")
+
+    assert_error(response, 404, "not_found")
+    assert file_storage.files == stored_before
+    listed = await client.get(f"/workspaces/{b}/documents", headers=bob.headers)
+    assert listed.json()["total"] == 1
