@@ -21,6 +21,7 @@ from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
 from app.repositories.workspaces import WorkspaceRepository
 from app.services.auth import AuthService
+from app.services.memberships import MembershipService
 from app.services.refresh_tokens import RefreshTokenService
 from app.services.workspaces import WorkspaceService
 
@@ -106,4 +107,10 @@ def get_auth_service(
 def get_workspace_service(session: Session) -> WorkspaceService:
     return WorkspaceService(
         workspaces=WorkspaceRepository(session), memberships=MembershipRepository(session)
+    )
+
+
+def get_membership_service(session: Session) -> MembershipService:
+    return MembershipService(
+        memberships=MembershipRepository(session), users=UserRepository(session)
     )

@@ -66,3 +66,76 @@ async def test_delete_other_workspace_is_404_and_changes_nothing(
 
     assert_error(response, 404, "not_found")
     assert (await client.get(f"/workspaces/{b}", headers=bob.headers)).status_code == 200
+
+
+# --- Members of another workspace ---
+
+
+async def members_of(client: AsyncClient, workspace_id: str, caller: Caller) -> list[str]:
+    response = await client.get(f"/workspaces/{workspace_id}/members", headers=caller.headers)
+    return [m["email"] for m in response.json()]
+
+
+async def test_list_other_workspace_members_is_404(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    alice, _, _, b = tenants
+
+    response = await client.get(f"/workspaces/{b}/members", headers=alice.headers)
+
+    assert_error(response, 404, "not_found")
+
+
+async def test_add_member_to_other_workspace_is_404_and_changes_nothing(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    alice, bob, _, b = tenants
+
+    response = await client.post(
+        f"/workspaces/{b}/members",
+        json={"email": alice.email, "role": "owner"},
+        headers=alice.headers,
+    )
+
+    assert_error(response, 404, "not_found")
+    assert await members_of(client, b, bob) == [bob.email]
+
+
+async def test_change_role_in_other_workspace_is_404_and_changes_nothing(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    alice, bob, _, b = tenants
+
+    response = await client.patch(
+        f"/workspaces/{b}/members/{bob.id}", json={"role": "member"}, headers=alice.headers
+    )
+
+    assert_error(response, 404, "not_found")
+    listed = await client.get(f"/workspaces/{b}/members", headers=bob.headers)
+    assert listed.json()[0]["role"] == "owner"
+
+
+async def test_remove_member_of_other_workspace_is_404_and_changes_nothing(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    alice, bob, _, b = tenants
+
+    response = await client.delete(f"/workspaces/{b}/members/{bob.id}", headers=alice.headers)
+
+    assert_error(response, 404, "not_found")
+    assert await members_of(client, b, bob) == [bob.email]
+
+
+async def test_acting_on_another_tenants_user_through_own_workspace_is_404(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    alice, bob, a, b = tenants
+
+    patch = await client.patch(
+        f"/workspaces/{a}/members/{bob.id}", json={"role": "member"}, headers=alice.headers
+    )
+    delete = await client.delete(f"/workspaces/{a}/members/{bob.id}", headers=alice.headers)
+
+    assert_error(patch, 404, "not_found")
+    assert_error(delete, 404, "not_found")
+    assert await members_of(client, b, bob) == [bob.email]
