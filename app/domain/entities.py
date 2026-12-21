@@ -78,3 +78,37 @@ class RefreshTokenRecord:
 
     user_id: uuid.UUID
     family_id: uuid.UUID
+
+
+class DocumentStatus(StrEnum):
+    """Values match the Postgres enum `document_status`. Uploads start as `pending`."""
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class Document:
+    """An uploaded file and its indexing state. Tenant data: always scoped by `workspace_id`."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    filename: str  # original basename as given by the client; never used in storage paths
+    content_type: str  # set by the server from the extension
+    size_bytes: int
+    sha256: str  # hex digest of the content; unique per workspace
+    status: DocumentStatus
+    error_message: str | None
+    uploaded_by: uuid.UUID | None  # None once the uploader's account is deleted
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentPage:
+    """One page of a workspace's documents and the number of matches across all pages."""
+
+    items: list[Document]
+    total: int
