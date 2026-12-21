@@ -1,7 +1,8 @@
 """App and client for API tests marked `db`: real sessions on the test DB, fake refresh store."""
 
-from collections.abc import AsyncIterator
-from dataclasses import replace
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, replace
 
 import pytest
 from fastapi import FastAPI
@@ -11,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.dependencies import AppResources, get_refresh_token_store
 from app.core.security import PasswordHasher
+from app.domain.entities import WorkspaceRole
 from app.main import create_app
+from app.repositories.memberships import MembershipRepository
+from app.repositories.users import UserRepository
+from tests.api.helpers import bearer
 from tests.fakes import FakeRefreshTokenStore
 
 
@@ -41,3 +46,42 @@ def app(
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
+
+
+@dataclass(frozen=True)
+class Caller:
+    id: uuid.UUID
+    email: str
+    headers: dict[str, str]
+
+
+MakeUser = Callable[[str], Awaitable[Caller]]
+AddMember = Callable[[uuid.UUID, Caller, WorkspaceRole], Awaitable[None]]
+
+
+@pytest.fixture
+def make_user(app: FastAPI, session_factory: async_sessionmaker[AsyncSession]) -> MakeUser:
+    """Insert a user directly (no Argon2 cost) and return them with a valid bearer header."""
+
+    async def make(name: str) -> Caller:
+        async with session_factory() as session:
+            user = await UserRepository(session).add(
+                email=f"{name.lower()}@example.com", name=name, password_hash="unused"
+            )
+            await session.commit()
+        resources: AppResources = app.state.resources
+        return Caller(user.id, user.email, bearer(resources.access_tokens.issue(user.id)))
+
+    return make
+
+
+@pytest.fixture
+def add_member(session_factory: async_sessionmaker[AsyncSession]) -> AddMember:
+    """Insert a membership directly, bypassing the role rules (test setup only)."""
+
+    async def add(workspace_id: uuid.UUID, caller: Caller, role: WorkspaceRole) -> None:
+        async with session_factory() as session:
+            await MembershipRepository(session).add(workspace_id, caller.id, role)
+            await session.commit()
+
+    return add
