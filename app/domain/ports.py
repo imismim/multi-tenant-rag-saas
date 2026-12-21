@@ -1,6 +1,7 @@
 """Ports: Protocols that services depend on. Concrete adapters live in `app/adapters/`."""
 
 import uuid
+from collections.abc import AsyncIterator
 from typing import Protocol
 
 from app.domain.entities import RefreshTokenRecord
@@ -34,4 +35,26 @@ class RefreshTokenStore(Protocol):
 
     async def revoke_family(self, family_id: uuid.UUID) -> None:
         """Remove every active token of the family."""
+        ...
+
+
+class FileStorage(Protocol):
+    """Stored files, addressed by opaque keys built by services from ids only.
+
+    A key never contains user input such as an original filename.
+    """
+
+    async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None:
+        """Store the stream under `key`, replacing any file already there.
+
+        If the stream raises, the error propagates and no new file appears under `key`.
+        """
+        ...
+
+    def open(self, key: str) -> AsyncIterator[bytes]:
+        """Stream the file's bytes. Iterating raises `NotFoundError` if `key` is missing."""
+        ...
+
+    async def delete(self, key: str) -> None:
+        """Remove the file. A missing key is not an error."""
         ...

@@ -1,8 +1,10 @@
 """In-memory fakes for the ports in `app/domain/ports.py`. No network, no Docker."""
 
 import uuid
+from collections.abc import AsyncIterator
 
 from app.domain.entities import RefreshTokenRecord
+from app.domain.errors import NotFoundError
 
 
 class FakeRefreshTokenStore:
@@ -32,3 +34,27 @@ class FakeRefreshTokenStore:
     async def revoke_family(self, family_id: uuid.UUID) -> None:
         for token_hash in self.families.pop(family_id, set()):
             self.active.pop(token_hash, None)
+
+
+class FakeFileStorage:
+    """Files in a dict.
+
+    Unlike the local adapter, `save` is not atomic: bytes appear under the key as they
+    arrive, so tests prove that services remove what was stored on failure themselves.
+    """
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+
+    async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None:
+        self.files[key] = b""
+        async for chunk in chunks:
+            self.files[key] += chunk
+
+    async def open(self, key: str) -> AsyncIterator[bytes]:
+        if key not in self.files:
+            raise NotFoundError("File not found.")
+        yield self.files[key]
+
+    async def delete(self, key: str) -> None:
+        self.files.pop(key, None)
