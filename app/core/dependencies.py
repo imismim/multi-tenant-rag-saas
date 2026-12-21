@@ -23,7 +23,10 @@ from app.repositories.workspaces import WorkspaceRepository
 from app.services.auth import AuthService
 from app.services.memberships import MembershipService
 from app.services.refresh_tokens import RefreshTokenService
+from app.services.transaction import TransactionHooks
 from app.services.workspaces import WorkspaceService
+
+_HOOKS_KEY = "transaction_hooks"
 
 
 @dataclass(frozen=True)
@@ -72,13 +75,29 @@ async def get_session(resources: Resources) -> AsyncIterator[AsyncSession]:
 
     Use with `Depends(get_session, scope="function")` so the commit happens before the
     response is sent; a failed commit then becomes an error response, not a lost write.
+    Afterwards runs the session's `TransactionHooks` for the outcome.
     """
     async with resources.session_factory() as session:
-        yield session
-        await session.commit()
+        hooks = TransactionHooks()
+        session.info[_HOOKS_KEY] = hooks
+        try:
+            yield session
+            await session.commit()
+        except BaseException:
+            await session.rollback()
+            await hooks.rolled_back()
+            raise
+        await hooks.committed()
 
 
 Session = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+def get_transaction_hooks(session: Session) -> TransactionHooks:
+    """The hooks of the request's transaction (the one `get_session` opened)."""
+    hooks = session.info[_HOOKS_KEY]
+    assert isinstance(hooks, TransactionHooks)
+    return hooks
 
 
 def get_access_token_codec(resources: Resources) -> AccessTokenCodec:

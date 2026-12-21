@@ -1,0 +1,89 @@
+"""`get_session` commits or rolls back, then runs the matching transaction hooks. No DB needed."""
+
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from types import SimpleNamespace
+from typing import cast
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.dependencies import AppResources, get_session, get_transaction_hooks
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def hook(self, name: str) -> Callable[[], Awaitable[None]]:
+        async def run() -> None:
+            self.events.append(name)
+
+        return run
+
+
+@pytest.fixture
+def resources() -> AppResources:
+    # An unbound session: commit and rollback with no pending work need no connection.
+    return cast(AppResources, SimpleNamespace(session_factory=async_sessionmaker()))
+
+
+async def start(resources: AppResources) -> tuple[AsyncGenerator[AsyncSession], AsyncSession]:
+    generator = get_session(resources)
+    return generator, await anext(generator)
+
+
+async def test_after_commit_hooks_run_once_the_transaction_is_committed(
+    resources: AppResources,
+) -> None:
+    recorder = Recorder()
+    generator, session = await start(resources)
+    hooks = get_transaction_hooks(session)
+    hooks.after_commit(recorder.hook("commit 1"))
+    hooks.after_commit(recorder.hook("commit 2"))
+    hooks.after_rollback(recorder.hook("rollback"))
+
+    with pytest.raises(StopAsyncIteration):
+        await anext(generator)
+
+    assert recorder.events == ["commit 1", "commit 2"]
+
+
+async def test_after_rollback_hooks_run_when_the_request_fails(resources: AppResources) -> None:
+    recorder = Recorder()
+    generator, session = await start(resources)
+    hooks = get_transaction_hooks(session)
+    hooks.after_commit(recorder.hook("commit"))
+    hooks.after_rollback(recorder.hook("rollback"))
+
+    with pytest.raises(ValueError, match="endpoint failed"):
+        await generator.athrow(ValueError("endpoint failed"))
+
+    assert recorder.events == ["rollback"]
+
+
+async def test_after_rollback_hooks_run_when_the_commit_fails(
+    resources: AppResources, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = Recorder()
+    generator, session = await start(resources)
+    hooks = get_transaction_hooks(session)
+    hooks.after_commit(recorder.hook("commit"))
+    hooks.after_rollback(recorder.hook("rollback"))
+
+    async def failing_commit() -> None:
+        raise ConnectionError("lost the database")
+
+    monkeypatch.setattr(session, "commit", failing_commit)
+
+    with pytest.raises(ConnectionError):
+        await anext(generator)
+
+    assert recorder.events == ["rollback"]
+
+
+async def test_each_session_has_its_own_hooks(resources: AppResources) -> None:
+    _, first = await start(resources)
+    _, second = await start(resources)
+
+    assert get_transaction_hooks(first) is get_transaction_hooks(first)
+    assert get_transaction_hooks(first) is not get_transaction_hooks(second)
