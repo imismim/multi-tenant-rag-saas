@@ -59,3 +59,19 @@ class UnsupportedMediaTypeError(DomainError):
     """An uploaded file's extension is not accepted, or its content does not match it."""
 
     default_code = "unsupported_file_type"
+
+
+class PermanentFailureError(DomainError):
+    """Indexing a document failed for good: retrying cannot help.
+
+    `message` is stored on the document for its users, so it must never contain
+    document text, filenames or secrets.
+    """
+
+    default_code = "indexing_failed"
+
+
+class TemporaryFailureError(DomainError):
+    """A dependency (such as the embedding service) is unavailable for now; retry later."""
+
+    default_code = "temporarily_unavailable"
