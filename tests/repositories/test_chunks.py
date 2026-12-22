@@ -1,4 +1,5 @@
 import hashlib
+import random
 import uuid
 
 import pytest
@@ -230,3 +231,157 @@ async def test_the_migration_creates_the_vector_column_and_search_indexes(
     assert "USING gin (tsv)" in indexes["ix_chunks_tsv"]
     assert "(workspace_id, document_id)" in indexes["ix_chunks_workspace_id_document_id"]
     assert "UNIQUE" in indexes["uq_chunks_document_id_ordinal"]
+
+
+# --- Retrieval ---
+
+
+def unit(axis: int, tilt: float = 0.0) -> list[float]:
+    """A unit-ish vector along `axis`, tilted towards axis 1 by `tilt` (smaller is closer to e0)."""
+    vector = [0.0] * EMBEDDING_DIMENSION
+    vector[axis] = 1.0
+    vector[1] += tilt
+    return vector
+
+
+QUERY = unit(0)
+
+
+async def index_texts(
+    chunks: ChunkRepository,
+    document: Document,
+    texts_and_vectors: list[tuple[str, list[float]]],
+    page: int | None = 1,
+) -> None:
+    await chunks.replace(
+        document.workspace_id,
+        document.id,
+        [
+            NewChunk(ordinal=i, page=page, text=text, embedding=vector)
+            for i, (text, vector) in enumerate(texts_and_vectors)
+        ],
+    )
+
+
+async def test_vector_search_ranks_by_cosine_similarity_with_sources(
+    chunks: ChunkRepository, document: Document
+) -> None:
+    await index_texts(
+        chunks,
+        document,
+        [("far", unit(0, tilt=3.0)), ("nearest", unit(0)), ("near", unit(0, tilt=0.5))],
+    )
+
+    hits = await chunks.vector_search(document.workspace_id, QUERY, limit=2, ef_search=40)
+
+    assert [h.text for h in hits] == ["nearest", "near"]
+    best = hits[0]
+    assert (best.document_id, best.filename, best.ordinal, best.page) == (
+        document.id,
+        "notes.pdf",
+        1,
+        1,
+    )
+    assert best.score == pytest.approx(1.0)  # cosine similarity, 1 - distance
+    assert hits[1].score < best.score
+
+
+async def test_vector_search_is_scoped_to_the_workspace(
+    session: AsyncSession, chunks: ChunkRepository, document: Document, other: Workspace
+) -> None:
+    elsewhere = await add_document(session, other.id, b"elsewhere")
+    await index_texts(chunks, elsewhere, [("other tenant, perfect match", unit(0))])
+    await index_texts(chunks, document, [("mine, weaker match", unit(0, tilt=1.0))])
+
+    hits = await chunks.vector_search(document.workspace_id, QUERY, limit=10, ef_search=40)
+
+    assert [h.text for h in hits] == ["mine, weaker match"]
+
+
+def random_vector(rng: random.Random, around: list[float] | None = None) -> list[float]:
+    """A random direction, or one close to `around`. Random high-dimensional vectors keep the
+    HNSW graph connected, unlike hand-made orthogonal or duplicate vectors."""
+    noise = [rng.gauss(0, 1) for _ in range(EMBEDDING_DIMENSION)]
+    if around is None:
+        return noise
+    return [a * 40 + n for a, n in zip(around, noise, strict=True)]
+
+
+async def test_a_small_workspace_gets_its_results_beside_a_large_one(
+    session: AsyncSession, chunks: ChunkRepository, document: Document, other: Workspace
+) -> None:
+    """Without iterative index scans, HNSW returns the `ef_search` nearest rows of every
+    tenant and the workspace filter then leaves the small workspace with nothing."""
+    rng = random.Random(4)
+    big = await add_document(session, other.id, b"big")
+    await index_texts(
+        chunks, big, [(f"other {i}", random_vector(rng, around=QUERY)) for i in range(300)]
+    )
+    await index_texts(chunks, document, [(f"mine {i}", random_vector(rng)) for i in range(5)])
+    # Force the HNSW plan, the one Postgres picks when a workspace is large. With this little
+    # data it would use the workspace B-tree index instead. The DROP is rolled back with the
+    # test's transaction.
+    await session.execute(text("DROP INDEX ix_chunks_workspace_id_document_id"))
+    await session.execute(text("SET LOCAL enable_seqscan = off"))
+
+    hits = await chunks.vector_search(document.workspace_id, QUERY, limit=5, ef_search=10)
+
+    assert sorted(h.text for h in hits) == [f"mine {i}" for i in range(5)]
+
+
+async def test_text_search_ranks_matches_and_is_scoped_to_the_workspace(
+    session: AsyncSession, chunks: ChunkRepository, document: Document, other: Workspace
+) -> None:
+    v = unit(0)
+    await index_texts(
+        chunks,
+        document,
+        [
+            ("hybrid search merges vector search with search over words", v),
+            ("hybrid models", v),
+            ("nothing relevant here", v),
+        ],
+    )
+    elsewhere = await add_document(session, other.id, b"elsewhere")
+    await index_texts(chunks, elsewhere, [("hybrid search in another tenant", v)])
+
+    hits = await chunks.text_search(document.workspace_id, "hybrid search", limit=10)
+
+    assert [h.text for h in hits] == ["hybrid search merges vector search with search over words"]
+    assert hits[0].score > 0
+    assert hits[0].filename == "notes.pdf"
+
+
+async def test_text_search_handles_ukrainian_and_web_search_syntax(
+    chunks: ChunkRepository, document: Document
+) -> None:
+    v = unit(0)
+    await index_texts(
+        chunks,
+        document,
+        [("Київ є столицею України.", v), ("Львів є містом України.", v)],
+    )
+    workspace_id = document.workspace_id
+
+    assert [h.text for h in await chunks.text_search(workspace_id, "КИЇВ", limit=5)] == [
+        "Київ є столицею України."
+    ]
+    hits = await chunks.text_search(workspace_id, "України -Київ", limit=5)
+    assert [h.text for h in hits] == ["Львів є містом України."]
+    hits = await chunks.text_search(workspace_id, '"столицею України"', limit=5)
+    assert [h.text for h in hits] == ["Київ є столицею України."]
+
+
+@pytest.mark.parametrize("query", ["?!", "  ", "--"])
+async def test_text_search_with_no_searchable_terms_returns_nothing(
+    chunks: ChunkRepository, document: Document, query: str
+) -> None:
+    await index_texts(chunks, document, [("some text", unit(0))])
+
+    assert await chunks.text_search(document.workspace_id, query, limit=5) == []
+
+
+async def test_text_search_respects_the_limit(chunks: ChunkRepository, document: Document) -> None:
+    await index_texts(chunks, document, [(f"apple number {i}", unit(0)) for i in range(5)])
+
+    assert len(await chunks.text_search(document.workspace_id, "apple", limit=3)) == 3

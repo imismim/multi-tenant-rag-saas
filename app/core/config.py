@@ -67,10 +67,30 @@ class Settings(BaseSettings):
     # Celery soft time limit per run; the hard limit is 60 seconds more.
     indexing_time_limit_seconds: int = Field(default=900, gt=0)
 
+    # Search (hybrid retrieval)
+    search_candidates_per_retriever: int = Field(default=40, ge=1, le=200)
+    search_rrf_k: int = Field(default=60, gt=0)  # Reciprocal Rank Fusion constant
+    search_default_top_k: int = Field(default=8, gt=0)  # at most search_max_top_k
+    search_max_top_k: int = Field(default=50, gt=0)
+    search_max_query_chars: int = Field(default=2000, gt=0)
+    # `hnsw.ef_search` for vector queries; at least search_candidates_per_retriever.
+    search_hnsw_ef_search: int = Field(default=100, gt=0)
+
+    # Reranking (Voyage AI, same key and base URL as embeddings)
+    rerank_enabled: bool = True
+    rerank_model: str = "rerank-2.5-lite"
+    rerank_timeout_seconds: float = Field(default=10, gt=0)  # per HTTP request
+
     @model_validator(mode="after")
-    def _overlap_smaller_than_chunk(self) -> Self:
+    def _consistent_limits(self) -> Self:
         if self.chunk_overlap_chars >= self.chunk_size_chars:
             raise ValueError("chunk_overlap_chars must be smaller than chunk_size_chars")
+        if self.search_default_top_k > self.search_max_top_k:
+            raise ValueError("search_default_top_k must not exceed search_max_top_k")
+        if self.search_hnsw_ef_search < self.search_candidates_per_retriever:
+            raise ValueError(
+                "search_hnsw_ef_search must be at least search_candidates_per_retriever"
+            )
         return self
 
 

@@ -141,3 +141,20 @@ class Chunk:
     page: int | None
     text: str
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkHit:
+    """A chunk found by one retriever, with its source and the retriever's raw score.
+
+    `score` is cosine similarity for vector search and `ts_rank_cd` for full-text search;
+    the two scales are not comparable, which is why results are fused by rank.
+    """
+
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    filename: str
+    ordinal: int
+    page: int | None
+    text: str
+    score: float

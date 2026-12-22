@@ -126,3 +126,45 @@ def test_embedding_dimension_default_matches_the_chunks_vector_column() -> None:
     column_dimension = ChunkModel.__table__.c.embedding.type.dim
 
     assert make_settings().embedding_dimension == column_dimension == EMBEDDING_DIMENSION
+
+
+def test_search_defaults_match_the_spec() -> None:
+    settings = make_settings()
+
+    assert settings.search_candidates_per_retriever == 40
+    assert settings.search_rrf_k == 60
+    assert settings.search_default_top_k == 8
+    assert settings.search_max_top_k == 50
+    assert settings.search_max_query_chars == 2000
+    assert settings.search_hnsw_ef_search == 100
+    assert settings.rerank_enabled is True
+    assert settings.rerank_model == "rerank-2.5-lite"
+    assert settings.rerank_timeout_seconds == 10
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("search_candidates_per_retriever", 0),
+        ("search_candidates_per_retriever", 201),
+        ("search_rrf_k", 0),
+        ("search_default_top_k", 0),
+        ("search_max_top_k", 0),
+        ("search_max_query_chars", 0),
+        ("search_hnsw_ef_search", 0),
+        ("rerank_timeout_seconds", 0),
+    ],
+)
+def test_search_settings_out_of_range_are_rejected(field: str, value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        make_settings(**{field: value})
+
+
+def test_default_top_k_may_not_exceed_the_maximum() -> None:
+    with pytest.raises(ValidationError, match="search_default_top_k"):
+        make_settings(search_default_top_k=11, search_max_top_k=10)
+
+
+def test_ef_search_must_cover_the_candidates_per_retriever() -> None:
+    with pytest.raises(ValidationError, match="search_hnsw_ef_search"):
+        make_settings(search_candidates_per_retriever=120, search_hnsw_ef_search=100)

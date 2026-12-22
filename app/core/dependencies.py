@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -16,10 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.adapters.celery_indexing_queue import CeleryIndexingQueue
 from app.adapters.local_file_storage import LocalFileStorage
 from app.adapters.redis_refresh_token_store import RedisRefreshTokenStore
+from app.adapters.voyage_embedder import VoyageEmbedder
+from app.adapters.voyage_reranker import VoyageReranker
 from app.core.config import Settings
+from app.core.logging import get_logger
 from app.core.security import AccessTokenCodec, PasswordHasher
 from app.db.session import create_engine, create_session_factory
-from app.domain.ports import FileStorage, IndexingQueue, RefreshTokenStore
+from app.domain.errors import ServiceUnavailableError
+from app.domain.ports import Embedder, FileStorage, IndexingQueue, RefreshTokenStore, Reranker
+from app.repositories.chunks import ChunkRepository
 from app.repositories.documents import DocumentRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
@@ -28,8 +34,11 @@ from app.services.auth import AuthService
 from app.services.documents import DocumentService
 from app.services.memberships import MembershipService
 from app.services.refresh_tokens import RefreshTokenService
+from app.services.search import SearchLimits, SearchService
 from app.services.transaction import TransactionHooks
 from app.services.workspaces import WorkspaceService
+
+logger = get_logger(__name__)
 
 _HOOKS_KEY = "transaction_hooks"
 
@@ -46,18 +55,24 @@ class AppResources:
     access_tokens: AccessTokenCodec
     file_storage: FileStorage
     indexing_queue: IndexingQueue
+    http_client: httpx.AsyncClient  # shared by the HTTP adapters; one event loop per process
+    embedder: Embedder | None  # None without VOYAGE_API_KEY: search answers 503
+    reranker: Reranker | None  # None when reranking is disabled (or there is no key)
 
     async def start(self) -> None:
         """Fail at startup, not on the first upload, if the storage root cannot be created."""
         await asyncio.to_thread(self.settings.storage_root.mkdir, parents=True, exist_ok=True)
 
     async def aclose(self) -> None:
+        await self.http_client.aclose()
         await self.redis.aclose()
         await self.engine.dispose()
 
 
 def build_resources(settings: Settings) -> AppResources:
     engine = create_engine(settings.database_url)  # connects lazily
+    http_client = httpx.AsyncClient()  # connects lazily
+    embedder, reranker = _search_adapters(settings, http_client)
     return AppResources(
         settings=settings,
         engine=engine,
@@ -71,7 +86,39 @@ def build_resources(settings: Settings) -> AppResources:
         ),
         file_storage=LocalFileStorage(settings.storage_root),
         indexing_queue=CeleryIndexingQueue(settings.celery_broker_url),  # connects lazily
+        http_client=http_client,
+        embedder=embedder,
+        reranker=reranker,
     )
+
+
+def _search_adapters(
+    settings: Settings, client: httpx.AsyncClient
+) -> tuple[Embedder | None, Reranker | None]:
+    """Voyage AI for query embeddings and reranking; neither without an API key."""
+    if settings.voyage_api_key is None:
+        logger.warning("search disabled", extra={"reason": "VOYAGE_API_KEY is not set"})
+        return None, None
+    api_key = settings.voyage_api_key.get_secret_value()
+    embedder = VoyageEmbedder(
+        client,
+        api_key=api_key,
+        base_url=settings.voyage_base_url,
+        model=settings.embedding_model,
+        dimension=settings.embedding_dimension,
+        batch_size=settings.embedding_batch_size,
+        timeout_seconds=settings.embedding_timeout_seconds,
+    )
+    if not settings.rerank_enabled:
+        return embedder, None
+    reranker = VoyageReranker(
+        client,
+        api_key=api_key,
+        base_url=settings.voyage_base_url,
+        model=settings.rerank_model,
+        timeout_seconds=settings.rerank_timeout_seconds,
+    )
+    return embedder, reranker
 
 
 def get_resources(request: Request) -> AppResources:
@@ -162,4 +209,26 @@ def get_document_service(
         hooks=hooks,
         queue=resources.indexing_queue,
         max_upload_bytes=resources.settings.max_upload_bytes,
+    )
+
+
+def get_search_service(session: Session, resources: Resources) -> SearchService:
+    """Declare it after the membership check, so non-members get 404 rather than 503."""
+    if resources.embedder is None:
+        raise ServiceUnavailableError(
+            "Search is temporarily unavailable.", code="search_unavailable"
+        )
+    settings = resources.settings
+    return SearchService(
+        chunks=ChunkRepository(session),
+        embedder=resources.embedder,
+        reranker=resources.reranker,
+        limits=SearchLimits(
+            candidates_per_retriever=settings.search_candidates_per_retriever,
+            rrf_k=settings.search_rrf_k,
+            default_top_k=settings.search_default_top_k,
+            max_top_k=settings.search_max_top_k,
+            max_query_chars=settings.search_max_query_chars,
+            hnsw_ef_search=settings.search_hnsw_ef_search,
+        ),
     )

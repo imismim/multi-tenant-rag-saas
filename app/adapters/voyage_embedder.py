@@ -39,17 +39,22 @@ class VoyageEmbedder:
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), self._batch_size):
-            vectors.extend(await self._embed_batch(texts[start : start + self._batch_size]))
+            batch = texts[start : start + self._batch_size]
+            vectors.extend(await self._embed_batch(batch, input_type="document"))
         return vectors
 
-    async def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
+    async def embed_query(self, text: str) -> list[float]:
+        [vector] = await self._embed_batch([text], input_type="query")
+        return vector
+
+    async def _embed_batch(self, texts: Sequence[str], *, input_type: str) -> list[list[float]]:
         try:
             response = await self._client.post(
                 self._url,
                 json={
                     "input": list(texts),
                     "model": self._model,
-                    "input_type": "document",
+                    "input_type": input_type,
                     "output_dimension": self._dimension,
                 },
                 headers={"Authorization": f"Bearer {self._api_key}"},

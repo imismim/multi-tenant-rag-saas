@@ -20,6 +20,7 @@ from app.domain.errors import (
     NotFoundError,
     PayloadTooLargeError,
     PermissionDeniedError,
+    ServiceUnavailableError,
     UnsupportedMediaTypeError,
 )
 
@@ -33,6 +34,7 @@ _STATUS_BY_ERROR: dict[type[DomainError], int] = {
     PayloadTooLargeError: 413,
     UnsupportedMediaTypeError: 415,
     InvalidInputError: 422,
+    ServiceUnavailableError: 503,
 }
 
 

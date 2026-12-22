@@ -1,5 +1,6 @@
 """App and client for API tests marked `db`: real sessions on the test DB, fake refresh store,
-fake file storage and a fake indexing queue."""
+fake file storage, a fake indexing queue and a fake embedder and reranker (no network, even
+when `.env` holds a real Voyage key)."""
 
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -13,12 +14,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.dependencies import AppResources, get_refresh_token_store
 from app.core.security import PasswordHasher
+from app.db.models import EMBEDDING_DIMENSION
 from app.domain.entities import WorkspaceRole
 from app.main import create_app
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
 from tests.api.helpers import bearer
-from tests.fakes import FakeFileStorage, FakeIndexingQueue, FakeRefreshTokenStore
+from tests.fakes import (
+    FakeEmbedder,
+    FakeFileStorage,
+    FakeIndexingQueue,
+    FakeRefreshTokenStore,
+    FakeReranker,
+)
 
 
 @pytest.fixture
@@ -38,12 +46,24 @@ def indexing_queue() -> FakeIndexingQueue:
 
 
 @pytest.fixture
+def embedder() -> FakeEmbedder:
+    return FakeEmbedder(dimension=EMBEDDING_DIMENSION)
+
+
+@pytest.fixture
+def reranker() -> FakeReranker:
+    return FakeReranker()
+
+
+@pytest.fixture
 def app(
     docker_settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
     hasher: PasswordHasher,
     file_storage: FakeFileStorage,
     indexing_queue: FakeIndexingQueue,
+    embedder: FakeEmbedder,
+    reranker: FakeReranker,
 ) -> FastAPI:
     # Policies the tests assert on are pinned, so a local .env cannot change the results.
     app = create_app(docker_settings.model_copy(update={"password_min_length": 12}))
@@ -54,6 +74,8 @@ def app(
         password_hasher=hasher,
         file_storage=file_storage,
         indexing_queue=indexing_queue,
+        embedder=embedder,
+        reranker=reranker,
     )
     store = FakeRefreshTokenStore()
     app.dependency_overrides[get_refresh_token_store] = lambda: store
