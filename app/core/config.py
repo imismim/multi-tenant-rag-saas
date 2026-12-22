@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 JWT_SECRET_MIN_LENGTH = 32
@@ -93,6 +93,12 @@ class Settings(BaseSettings):
     chat_max_context_chars: int = Field(default=24000, gt=0)
     # Below this best rerank score the model is not called (insufficient context).
     chat_min_rerank_score: float = Field(default=0.4, ge=0, le=1)
+
+    @field_validator("voyage_api_key", "gemini_api_key")
+    @classmethod
+    def _blank_key_is_no_key(cls, key: SecretStr | None) -> SecretStr | None:
+        """`.env.example` and docker compose pass an empty string when there is no key."""
+        return key if key is not None and key.get_secret_value().strip() else None
 
     @model_validator(mode="after")
     def _consistent_limits(self) -> Self:

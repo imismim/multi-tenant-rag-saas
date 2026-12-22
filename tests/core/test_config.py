@@ -217,3 +217,10 @@ def test_chat_settings_out_of_range_are_rejected(field: str, value: object) -> N
 def test_chat_may_not_retrieve_more_chunks_than_search_allows() -> None:
     with pytest.raises(ValidationError, match="chat_context_chunks"):
         make_settings(chat_context_chunks=11, search_max_top_k=10)
+
+
+@pytest.mark.parametrize("field", ["voyage_api_key", "gemini_api_key"])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_api_key_counts_as_not_set(field: str, blank: str) -> None:
+    """`.env.example` and docker compose pass an empty string when there is no key."""
+    assert getattr(make_settings(**{field: blank}), field) is None
