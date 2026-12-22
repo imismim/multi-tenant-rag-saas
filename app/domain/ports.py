@@ -70,3 +70,11 @@ class Embedder(Protocol):
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """One vector per text, in the order of `texts`."""
         ...
+
+
+class IndexingQueue(Protocol):
+    """Hands documents to the indexing worker. Messages carry ids only, never content."""
+
+    async def enqueue(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Queue the document for indexing; raises if the queue cannot be reached."""
+        ...
