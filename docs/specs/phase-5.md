@@ -27,14 +27,14 @@ Google's terms for unpaid Gemini API use allow Google to use prompts and respons
 products, and human reviewers may read them; they ask not to send sensitive, confidential or
 personal information. Every answer sends chunks of users' documents. So: the free tier is for
 development and demos with test documents. Real tenant data needs a billed (paid) Gemini key.
-`.env.example` and the README say so. Requests set `store: false` so Google does not keep the
+`.env.example` says so, and the README will (it is written in a later phase). Requests set `store: false` so Google does not keep the
 interaction for later turns.
 
 ## Config (`core/config.py`, listed in `.env.example`)
 
 | Variable | Default | Notes |
 |---|---|---|
-| `GEMINI_API_KEY` | none | Optional; without it chat answers 503 `chat_unavailable`, everything else works |
+| `GEMINI_API_KEY` | none | Optional; without it (or blank) chat answers 503 `chat_unavailable`, everything else works |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | |
 | `CHAT_MODEL` | `gemini-helium` | |
 | `CHAT_THINKING_LEVEL` | `low` | Gemini `thinking_level`: `minimal`, `low`, `medium`, `high`, `xhigh` |
@@ -52,7 +52,7 @@ The question is limited by `SEARCH_MAX_QUERY_CHARS` (2000).
 
 ```python
 class LLMClient(Protocol):
-    def stream(self, *, system: str, prompt: str) -> AsyncIterator[LLMEvent]: ...
+    def stream(self, *, system: str, prompt: str) -> AsyncGenerator[LLMEvent]: ...
 ```
 
 - `LLMEvent` (domain): `TextDelta(text)`, then exactly one `Completed(truncated: bool,
@@ -93,6 +93,7 @@ A streaming parser over the text deltas:
 - Recognizes markers `[n]`, `[n, m]` and runs like `[1][3]`, where each `n` is a source number.
 - Markers with a number that is not a source (`[0]`, `[9]` with 8 sources) are removed from the
   text. Valid markers stay in the text, so a client can render them as links.
+- Numbers have one to three digits, so a bracketed year such as `[2024]` stays ordinary text.
 - A marker split across deltas (`"[1"` + `"2]"`) is held back until it is complete; text that
   turns out not to be a marker (`"[see"`) is released unchanged. At most a few characters are
   held back at a time.
@@ -113,6 +114,9 @@ Known limit: text in the answer such as `x[1]` that looks like a marker is read 
    period), the reply is the insufficient-context message.
 5. The insufficient-context message is fixed: "I couldn't find the answer in this workspace's
    documents." with `insufficient_context: true` (clients can translate it by the flag).
+
+6. An empty answer (for example when thinking used up `CHAT_MAX_OUTPUT_TOKENS`) is a model
+   failure: an `error` event, logged with `truncated`.
 
 The service yields the events below; it holds no DB session while streaming (retrieval is done
 first, in the request transaction).
