@@ -15,6 +15,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.adapters.celery_indexing_queue import CeleryIndexingQueue
+from app.adapters.gemini_llm_client import GeminiLLMClient
 from app.adapters.local_file_storage import LocalFileStorage
 from app.adapters.redis_refresh_token_store import RedisRefreshTokenStore
 from app.adapters.voyage_embedder import VoyageEmbedder
@@ -24,12 +25,20 @@ from app.core.logging import get_logger
 from app.core.security import AccessTokenCodec, PasswordHasher
 from app.db.session import create_engine, create_session_factory
 from app.domain.errors import ServiceUnavailableError
-from app.domain.ports import Embedder, FileStorage, IndexingQueue, RefreshTokenStore, Reranker
+from app.domain.ports import (
+    Embedder,
+    FileStorage,
+    IndexingQueue,
+    LLMClient,
+    RefreshTokenStore,
+    Reranker,
+)
 from app.repositories.chunks import ChunkRepository
 from app.repositories.documents import DocumentRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
 from app.repositories.workspaces import WorkspaceRepository
+from app.services.answers import AnswerLimits, AnswerService
 from app.services.auth import AuthService
 from app.services.documents import DocumentService
 from app.services.memberships import MembershipService
@@ -58,6 +67,7 @@ class AppResources:
     http_client: httpx.AsyncClient  # shared by the HTTP adapters; one event loop per process
     embedder: Embedder | None  # None without VOYAGE_API_KEY: search answers 503
     reranker: Reranker | None  # None when reranking is disabled (or there is no key)
+    llm: LLMClient | None  # None without GEMINI_API_KEY: chat answers 503
 
     async def start(self) -> None:
         """Fail at startup, not on the first upload, if the storage root cannot be created."""
@@ -89,6 +99,7 @@ def build_resources(settings: Settings) -> AppResources:
         http_client=http_client,
         embedder=embedder,
         reranker=reranker,
+        llm=_chat_model(settings, http_client),
     )
 
 
@@ -119,6 +130,22 @@ def _search_adapters(
         timeout_seconds=settings.rerank_timeout_seconds,
     )
     return embedder, reranker
+
+
+def _chat_model(settings: Settings, client: httpx.AsyncClient) -> LLMClient | None:
+    """Google Gemini; None without an API key."""
+    if settings.gemini_api_key is None:
+        logger.warning("chat disabled", extra={"reason": "GEMINI_API_KEY is not set"})
+        return None
+    return GeminiLLMClient(
+        client,
+        api_key=settings.gemini_api_key.get_secret_value(),
+        base_url=settings.gemini_base_url,
+        model=settings.chat_model,
+        thinking_level=settings.chat_thinking_level,
+        max_output_tokens=settings.chat_max_output_tokens,
+        timeout_seconds=settings.chat_timeout_seconds,
+    )
 
 
 def get_resources(request: Request) -> AppResources:
@@ -230,5 +257,23 @@ def get_search_service(session: Session, resources: Resources) -> SearchService:
             max_top_k=settings.search_max_top_k,
             max_query_chars=settings.search_max_query_chars,
             hnsw_ef_search=settings.search_hnsw_ef_search,
+        ),
+    )
+
+
+def get_answer_service(
+    resources: Resources, search: Annotated[SearchService, Depends(get_search_service)]
+) -> AnswerService:
+    """Declare it after the membership check, like `get_search_service`."""
+    if resources.llm is None:
+        raise ServiceUnavailableError("Chat is temporarily unavailable.", code="chat_unavailable")
+    settings = resources.settings
+    return AnswerService(
+        search=search,
+        llm=resources.llm,
+        limits=AnswerLimits(
+            context_chunks=settings.chat_context_chunks,
+            max_context_chars=settings.chat_max_context_chars,
+            min_rerank_score=settings.chat_min_rerank_score,
         ),
     )

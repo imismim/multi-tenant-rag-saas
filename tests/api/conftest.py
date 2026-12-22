@@ -24,6 +24,7 @@ from tests.fakes import (
     FakeEmbedder,
     FakeFileStorage,
     FakeIndexingQueue,
+    FakeLLMClient,
     FakeRefreshTokenStore,
     FakeReranker,
 )
@@ -56,6 +57,11 @@ def reranker() -> FakeReranker:
 
 
 @pytest.fixture
+def llm() -> FakeLLMClient:
+    return FakeLLMClient()
+
+
+@pytest.fixture
 def app(
     docker_settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
@@ -64,6 +70,7 @@ def app(
     indexing_queue: FakeIndexingQueue,
     embedder: FakeEmbedder,
     reranker: FakeReranker,
+    llm: FakeLLMClient,
 ) -> FastAPI:
     # Policies the tests assert on are pinned, so a local .env cannot change the results.
     app = create_app(docker_settings.model_copy(update={"password_min_length": 12}))
@@ -76,6 +83,7 @@ def app(
         indexing_queue=indexing_queue,
         embedder=embedder,
         reranker=reranker,
+        llm=llm,
     )
     store = FakeRefreshTokenStore()
     app.dependency_overrides[get_refresh_token_store] = lambda: store

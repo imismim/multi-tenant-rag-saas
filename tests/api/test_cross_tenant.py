@@ -8,9 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.entities import WorkspaceRole
 from tests.api.conftest import AddMember, Caller, MakeUser
-from tests.api.helpers import assert_error, upload
+from tests.api.helpers import assert_error, sse_events, upload
 from tests.api.test_search import add_indexed_document, vector
-from tests.fakes import FakeEmbedder, FakeFileStorage, FakeIndexingQueue
+from tests.fakes import (
+    FakeEmbedder,
+    FakeFileStorage,
+    FakeIndexingQueue,
+    FakeLLMClient,
+    FakeReranker,
+)
 
 pytestmark = pytest.mark.db
 
@@ -318,5 +324,60 @@ async def test_search_needs_authentication(
     _, _, a, _ = tenants
 
     response = await client.post(f"/workspaces/{a}/search", json={"query": "q"})
+
+    assert_error(response, 401, "invalid_token")
+
+
+# --- Chat ---
+
+
+async def test_chat_in_other_workspace_is_404(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str], llm: FakeLLMClient
+) -> None:
+    alice, _, _, b = tenants
+
+    response = await client.post(
+        f"/workspaces/{b}/chat", json={"question": "secret?"}, headers=alice.headers
+    )
+
+    assert_error(response, 404, "not_found")
+    assert llm.calls == []
+
+
+async def test_chat_never_uses_other_tenants_chunks(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    tenants: tuple[Caller, Caller, str, str],
+    embedder: FakeEmbedder,
+    reranker: FakeReranker,
+    llm: FakeLLMClient,
+) -> None:
+    """B's chunk matches the question by words and vector; A's own chunk matches neither."""
+    alice, _, a, b = tenants
+    embedder.query_vector = vector(0)
+    reranker.scores = {"merger secret plans": 0.9, "holiday photos": 0.9}
+    await add_indexed_document(session_factory, b, "b.pdf", [("merger secret plans", vector(0))])
+    own = await add_indexed_document(session_factory, a, "a.pdf", [("holiday photos", vector(1))])
+    llm.deltas = ["Answer [1][2]."]
+
+    response = await client.post(
+        f"/workspaces/{a}/chat", json={"question": "merger secret"}, headers=alice.headers
+    )
+
+    events = sse_events(response)
+    [source] = events[0][1]["sources"]
+    assert (source["document_id"], source["text"]) == (str(own), "holiday photos")
+    assert [c["document_id"] for c in events[-1][1]["citations"]] == [str(own)]
+    assert "merger secret plans" not in response.text
+    [(_, prompt)] = llm.calls
+    assert "merger secret plans" not in prompt
+
+
+async def test_chat_needs_authentication(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    _, _, a, _ = tenants
+
+    response = await client.post(f"/workspaces/{a}/chat", json={"question": "q"})
 
     assert_error(response, 401, "invalid_token")
