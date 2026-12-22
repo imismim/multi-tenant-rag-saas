@@ -1,20 +1,25 @@
 # All values come from .env (see .env.example). Missing required values fail fast.
+
+# Settings shared by the web app and the indexing worker (same image).
+x-app-environment: &app-environment
+  APP_ENV: ${APP_ENV:-local}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set in .env}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:?set in .env}
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET: ${JWT_SECRET:?set in .env}
+  JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+  ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
+  REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+  PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
+  STORAGE_ROOT: /data/storage
+  MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-20971520}
+  CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:?set in .env}:${RABBITMQ_DEFAULT_PASS:?set in .env}@rabbitmq:5672//
+
 services:
   web:
     build: .
     environment:
-      APP_ENV: ${APP_ENV:-local}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set in .env}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:?set in .env}
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:?set in .env}
-      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
-      ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
-      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
-      PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
-      STORAGE_ROOT: /data/storage
-      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-20971520}
-      CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:?set in .env}:${RABBITMQ_DEFAULT_PASS:?set in .env}@rabbitmq:5672//
+      <<: *app-environment
     volumes:
       - storage:/data/storage
     ports:
@@ -23,6 +28,45 @@ services:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+
+  # Indexes uploaded documents: parse, chunk, embed (Voyage AI), store.
+  worker:
+    build: .
+    command:
+      - sh
+      - -c
+      - exec celery -A app.workers.celery_app worker -l info -Q indexing --concurrency "$$WORKER_CONCURRENCY"
+    environment:
+      <<: *app-environment
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      # The worker refuses to start without it.
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      VOYAGE_BASE_URL: ${VOYAGE_BASE_URL:-https://ai.mongodb.com/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1024}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-128}
+      EMBEDDING_TIMEOUT_SECONDS: ${EMBEDDING_TIMEOUT_SECONDS:-30}
+      CHUNK_SIZE_CHARS: ${CHUNK_SIZE_CHARS:-1200}
+      CHUNK_OVERLAP_CHARS: ${CHUNK_OVERLAP_CHARS:-200}
+      MAX_CHUNKS_PER_DOCUMENT: ${MAX_CHUNKS_PER_DOCUMENT:-2000}
+      INDEXING_MAX_ATTEMPTS: ${INDEXING_MAX_ATTEMPTS:-5}
+      INDEXING_RETRY_BACKOFF_MAX_SECONDS: ${INDEXING_RETRY_BACKOFF_MAX_SECONDS:-600}
+      INDEXING_TIME_LIMIT_SECONDS: ${INDEXING_TIME_LIMIT_SECONDS:-900}
+    volumes:
+      - storage:/data/storage
+    # The image's healthcheck probes the web port; the worker answers pings over the broker.
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d \"celery@$$HOSTNAME\" --timeout 5"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   db:
