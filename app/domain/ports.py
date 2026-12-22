@@ -1,7 +1,7 @@
 """Ports: Protocols that services depend on. Concrete adapters live in `app/adapters/`."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
 from app.domain.entities import RefreshTokenRecord
@@ -57,4 +57,16 @@ class FileStorage(Protocol):
 
     async def delete(self, key: str) -> None:
         """Remove the file. A missing key is not an error."""
+        ...
+
+
+class Embedder(Protocol):
+    """Turns document chunks into vectors for similarity search.
+
+    Errors: `TemporaryFailureError` when the service is unavailable for now (worth a
+    retry), `PermanentFailureError` when it rejects the request.
+    """
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """One vector per text, in the order of `texts`."""
         ...
