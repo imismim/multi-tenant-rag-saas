@@ -71,6 +71,10 @@ class Embedder(Protocol):
         """One vector per text, in the order of `texts`."""
         ...
 
+    async def embed_query(self, text: str) -> list[float]:
+        """The vector of a search query, comparable with the documents' vectors."""
+        ...
+
 
 class IndexingQueue(Protocol):
     """Hands documents to the indexing worker. Messages carry ids only, never content."""

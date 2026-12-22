@@ -253,6 +253,8 @@ class FakeEmbedder:
     def __init__(self, dimension: int = 4) -> None:
         self.dimension = dimension
         self.calls: list[list[str]] = []
+        self.queries: list[str] = []
+        self.query_vector: list[float] | None = None  # returned by embed_query if set
         self.fail_with: Exception | None = None
         self.on_call: Callable[[], None] | None = None
 
@@ -263,6 +265,12 @@ class FakeEmbedder:
         if self.fail_with is not None:
             raise self.fail_with
         return [[float(len(text))] * self.dimension for text in texts]
+
+    async def embed_query(self, text: str) -> list[float]:
+        self.queries.append(text)
+        if self.fail_with is not None:
+            raise self.fail_with
+        return self.query_vector or [1.0] * self.dimension
 
 
 class FakeTransactions:

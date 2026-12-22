@@ -212,3 +212,48 @@ async def test_the_api_key_and_texts_never_reach_errors_or_logs(
     for text in [*messages, logged]:
         assert API_KEY not in text
         assert "SECRET DOCUMENT TEXT" not in text
+
+
+# --- Queries ---
+
+
+async def test_a_query_is_embedded_alone_with_the_query_input_type(
+    make_embedder: Callable[..., VoyageEmbedder],
+) -> None:
+    recorder = Recorder(embeddings_response)
+
+    assert await make_embedder(recorder).embed_query("What is hybrid search?") == vector(0)
+    [request] = recorder.requests
+    assert str(request.url) == f"{BASE_URL}/embeddings"
+    assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+    assert recorder.bodies() == [
+        {
+            "input": ["What is hybrid search?"],
+            "model": "voyage-4",
+            "input_type": "query",
+            "output_dimension": DIMENSION,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(429, TemporaryFailureError), (503, TemporaryFailureError), (401, PermanentFailureError)],
+)
+async def test_query_errors_are_classified_like_document_errors(
+    make_embedder: Callable[..., VoyageEmbedder], status: int, error: type[Exception]
+) -> None:
+    embedder = make_embedder(lambda _: httpx.Response(status, json={"detail": "no"}))
+
+    with pytest.raises(error):
+        await embedder.embed_query("question")
+
+
+async def test_a_query_vector_of_the_wrong_dimension_is_permanent(
+    make_embedder: Callable[..., VoyageEmbedder],
+) -> None:
+    data = [{"embedding": [1.0] * (DIMENSION + 1), "index": 0}]
+    embedder = make_embedder(lambda _: httpx.Response(200, json={"data": data}))
+
+    with pytest.raises(PermanentFailureError, match=REJECTED_REQUEST):
+        await embedder.embed_query("question")
