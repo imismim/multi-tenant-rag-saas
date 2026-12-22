@@ -168,3 +168,52 @@ def test_default_top_k_may_not_exceed_the_maximum() -> None:
 def test_ef_search_must_cover_the_candidates_per_retriever() -> None:
     with pytest.raises(ValidationError, match="search_hnsw_ef_search"):
         make_settings(search_candidates_per_retriever=120, search_hnsw_ef_search=100)
+
+
+def test_chat_defaults_match_the_spec() -> None:
+    settings = make_settings()
+
+    assert settings.gemini_api_key is None
+    assert settings.gemini_base_url == "https://generativelanguage.googleapis.com/v1beta"
+    assert settings.chat_model == "gemini-helium"
+    assert settings.chat_thinking_level == "low"
+    assert settings.chat_max_output_tokens == 2048
+    assert settings.chat_timeout_seconds == 60
+    assert settings.chat_context_chunks == 8
+    assert settings.chat_max_context_chars == 24000
+    assert settings.chat_min_rerank_score == 0.4
+
+
+def test_the_gemini_key_is_secret() -> None:
+    settings = make_settings(gemini_api_key="not-a-real-key")
+
+    assert settings.gemini_api_key is not None
+    assert settings.gemini_api_key.get_secret_value() == "not-a-real-key"
+    assert "not-a-real-key" not in repr(settings)
+
+
+@pytest.mark.parametrize("level", ["minimal", "low", "medium", "high", "xhigh"])
+def test_every_gemini_thinking_level_is_accepted(level: str) -> None:
+    assert make_settings(chat_thinking_level=level).chat_thinking_level == level
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("chat_thinking_level", "none"),
+        ("chat_max_output_tokens", 0),
+        ("chat_timeout_seconds", 0),
+        ("chat_context_chunks", 0),
+        ("chat_max_context_chars", 0),
+        ("chat_min_rerank_score", -0.1),
+        ("chat_min_rerank_score", 1.1),
+    ],
+)
+def test_chat_settings_out_of_range_are_rejected(field: str, value: object) -> None:
+    with pytest.raises(ValidationError, match=field):
+        make_settings(**{field: value})
+
+
+def test_chat_may_not_retrieve_more_chunks_than_search_allows() -> None:
+    with pytest.raises(ValidationError, match="chat_context_chunks"):
+        make_settings(chat_context_chunks=11, search_max_top_k=10)

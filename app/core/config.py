@@ -81,12 +81,27 @@ class Settings(BaseSettings):
     rerank_model: str = "rerank-2.5-lite"
     rerank_timeout_seconds: float = Field(default=10, gt=0)  # per HTTP request
 
+    # Chat answers (Google Gemini). The free tier is for development data only: Google may use
+    # unpaid prompts and responses to improve its products. Real tenant data needs a billed key.
+    gemini_api_key: SecretStr | None = None  # without it chat answers 503
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    chat_model: str = "gemini-helium"
+    chat_thinking_level: Literal["minimal", "low", "medium", "high", "xhigh"] = "low"
+    chat_max_output_tokens: int = Field(default=2048, gt=0)
+    chat_timeout_seconds: float = Field(default=60, gt=0)  # whole request, stream included
+    chat_context_chunks: int = Field(default=8, gt=0)  # at most search_max_top_k
+    chat_max_context_chars: int = Field(default=24000, gt=0)
+    # Below this best rerank score the model is not called (insufficient context).
+    chat_min_rerank_score: float = Field(default=0.4, ge=0, le=1)
+
     @model_validator(mode="after")
     def _consistent_limits(self) -> Self:
         if self.chunk_overlap_chars >= self.chunk_size_chars:
             raise ValueError("chunk_overlap_chars must be smaller than chunk_size_chars")
         if self.search_default_top_k > self.search_max_top_k:
             raise ValueError("search_default_top_k must not exceed search_max_top_k")
+        if self.chat_context_chunks > self.search_max_top_k:
+            raise ValueError("chat_context_chunks must not exceed search_max_top_k")
         if self.search_hnsw_ef_search < self.search_candidates_per_retriever:
             raise ValueError(
                 "search_hnsw_ef_search must be at least search_candidates_per_retriever"
