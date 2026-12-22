@@ -11,6 +11,7 @@ async def test_health_returns_ok() -> None:
         database_url="postgresql+asyncpg://unused@localhost/unused",
         redis_url="redis://unused:6379/0",
         jwt_secret="x" * 32,
+        celery_broker_url="memory://",
     )
     app = create_app(settings)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
