@@ -82,3 +82,15 @@ class IndexingQueue(Protocol):
     async def enqueue(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> None:
         """Queue the document for indexing; raises if the queue cannot be reached."""
         ...
+
+
+class Reranker(Protocol):
+    """Scores how relevant each text is to a query, more precisely than first-stage retrieval.
+
+    Errors: `TemporaryFailureError` when the service is unavailable for now,
+    `PermanentFailureError` when it rejects the request.
+    """
+
+    async def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
+        """One relevance score per text, in the order of `texts`; higher is more relevant."""
+        ...
