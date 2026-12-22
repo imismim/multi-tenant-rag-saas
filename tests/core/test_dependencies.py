@@ -8,6 +8,8 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.adapters.voyage_embedder import VoyageEmbedder
+from app.adapters.voyage_reranker import VoyageReranker
 from app.core.config import Settings
 from app.core.dependencies import (
     AppResources,
@@ -131,4 +133,45 @@ async def test_start_creates_the_storage_root(tmp_path: Path) -> None:
     await resources.start()
 
     assert root.is_dir()
+    await resources.aclose()
+
+
+def offline_settings(**overrides: object) -> Settings:
+    values: dict[str, object] = {
+        "database_url": "postgresql+asyncpg://unused@localhost/unused",
+        "redis_url": "redis://localhost:6379/0",
+        "jwt_secret": "x" * 32,
+        "celery_broker_url": "memory://",
+        "voyage_api_key": None,
+    }
+    return Settings(_env_file=None, **{**values, **overrides})  # type: ignore[arg-type]
+
+
+async def test_search_uses_voyage_when_a_key_is_set() -> None:
+    resources = build_resources(offline_settings(voyage_api_key="pa-not-real"))
+
+    assert isinstance(resources.embedder, VoyageEmbedder)
+    assert isinstance(resources.reranker, VoyageReranker)
+    await resources.aclose()
+    assert resources.http_client.is_closed
+
+
+async def test_reranking_can_be_disabled() -> None:
+    resources = build_resources(
+        offline_settings(voyage_api_key="pa-not-real", rerank_enabled=False)
+    )
+
+    assert isinstance(resources.embedder, VoyageEmbedder)
+    assert resources.reranker is None
+    await resources.aclose()
+
+
+async def test_without_a_key_search_is_off_and_says_so_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    resources = build_resources(offline_settings())
+
+    assert (resources.embedder, resources.reranker) == (None, None)
+    [warning] = [r for r in caplog.records if r.getMessage() == "search disabled"]
+    assert vars(warning)["reason"] == "VOYAGE_API_KEY is not set"
     await resources.aclose()

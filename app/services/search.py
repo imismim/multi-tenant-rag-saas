@@ -46,6 +46,7 @@ class RankedChunk:
 
 @dataclass(frozen=True, slots=True)
 class SearchResult:
+    query: str  # as searched: stripped
     reranked: bool
     results: list[RankedChunk]
 
@@ -107,7 +108,7 @@ class SearchService:
                 "duration_ms": round((time.monotonic() - started) * 1000, 1),
             },
         )
-        return SearchResult(reranked=rerank_scores is not None, results=results)
+        return SearchResult(query=query, reranked=rerank_scores is not None, results=results)
 
     def _validated(self, query: str, top_k: int | None) -> tuple[str, int]:
         query = query.strip()

@@ -4,11 +4,13 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.entities import WorkspaceRole
 from tests.api.conftest import AddMember, Caller, MakeUser
 from tests.api.helpers import assert_error, upload
-from tests.fakes import FakeFileStorage, FakeIndexingQueue
+from tests.api.test_search import add_indexed_document, vector
+from tests.fakes import FakeEmbedder, FakeFileStorage, FakeIndexingQueue
 
 pytestmark = pytest.mark.db
 
@@ -270,3 +272,51 @@ async def test_reindex_of_another_workspaces_document_enqueues_nothing_and_chang
     assert indexing_queue.enqueued == []
     response = await client.get(f"/workspaces/{b}/documents/{doc_b}", headers=bob.headers)
     assert response.json()["status"] == "pending"
+
+
+# --- Search ---
+
+
+async def test_search_in_other_workspace_is_404(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    alice, _, _, b = tenants
+
+    response = await client.post(
+        f"/workspaces/{b}/search", json={"query": "secret"}, headers=alice.headers
+    )
+
+    assert_error(response, 404, "not_found")
+
+
+async def test_search_never_returns_other_tenants_chunks(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    tenants: tuple[Caller, Caller, str, str],
+    embedder: FakeEmbedder,
+) -> None:
+    """B's chunk matches the query by both words and vector; A's own chunk matches neither."""
+    alice, bob, a, b = tenants
+    embedder.query_vector = vector(0)
+    await add_indexed_document(session_factory, b, "b.pdf", [("merger secret plans", vector(0))])
+    await add_indexed_document(session_factory, a, "a.pdf", [("holiday photos", vector(1))])
+
+    in_a = await client.post(
+        f"/workspaces/{a}/search", json={"query": "merger secret"}, headers=alice.headers
+    )
+    in_b = await client.post(
+        f"/workspaces/{b}/search", json={"query": "merger secret"}, headers=bob.headers
+    )
+
+    assert [r["text"] for r in in_a.json()["results"]] == ["holiday photos"]  # vector only
+    assert [r["text"] for r in in_b.json()["results"]] == ["merger secret plans"]
+
+
+async def test_search_needs_authentication(
+    client: AsyncClient, tenants: tuple[Caller, Caller, str, str]
+) -> None:
+    _, _, a, _ = tenants
+
+    response = await client.post(f"/workspaces/{a}/search", json={"query": "q"})
+
+    assert_error(response, 401, "invalid_token")
