@@ -1,7 +1,7 @@
 """In-memory fakes for the ports in `app/domain/ports.py`. No network, no Docker."""
 
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -17,6 +17,7 @@ from app.domain.entities import (
     RefreshTokenRecord,
 )
 from app.domain.errors import ConflictError, NotFoundError
+from app.domain.llm import Completed, LLMEvent, TextDelta
 from app.repositories.chunks import ChunkRepository
 from app.repositories.documents import DocumentRepository
 from app.services.indexing import IndexingRepositories
@@ -342,3 +343,28 @@ class FakeReranker:
         if self.fail_with is not None:
             raise self.fail_with
         return [self.scores.get(text, 0.0) for text in texts]
+
+
+class FakeLLMClient:
+    """Streams `deltas`, then completes. `fail_with` raises after `fail_after` deltas."""
+
+    def __init__(self) -> None:
+        self.deltas: list[str] = ["Answer [1]."]
+        self.truncated = False
+        self.calls: list[tuple[str, str]] = []  # (system, prompt)
+        self.fail_with: Exception | None = None
+        self.fail_after = 0
+        self.closed = 0  # streams that ended or were closed
+
+    async def stream(self, *, system: str, prompt: str) -> AsyncGenerator[LLMEvent]:
+        self.calls.append((system, prompt))
+        try:
+            for position, delta in enumerate(self.deltas):
+                if self.fail_with is not None and position == self.fail_after:
+                    raise self.fail_with
+                yield TextDelta(delta)
+            if self.fail_with is not None:
+                raise self.fail_with
+            yield Completed(truncated=self.truncated, input_tokens=100, output_tokens=10)
+        finally:
+            self.closed += 1
