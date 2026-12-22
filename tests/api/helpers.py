@@ -1,3 +1,6 @@
+import json
+from typing import Any
+
 from httpx import AsyncClient, Response
 
 
@@ -24,3 +27,14 @@ async def upload(
         files={"file": (filename, content, content_type)},
         headers=headers,
     )
+
+
+def sse_events(response: Response) -> list[tuple[str, Any]]:
+    """The (event name, decoded data) pairs of a server-sent events response."""
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = []
+    for block in response.text.removesuffix("\n\n").split("\n\n"):
+        name, data = block.split("\n")
+        events.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return events

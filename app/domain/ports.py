@@ -1,10 +1,11 @@
 """Ports: Protocols that services depend on. Concrete adapters live in `app/adapters/`."""
 
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Protocol
 
 from app.domain.entities import RefreshTokenRecord
+from app.domain.llm import LLMEvent
 
 
 class RefreshTokenStore(Protocol):
@@ -93,4 +94,20 @@ class Reranker(Protocol):
 
     async def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
         """One relevance score per text, in the order of `texts`; higher is more relevant."""
+        ...
+
+
+class LLMClient(Protocol):
+    """Writes text with a large language model.
+
+    Errors, raised before or during the stream: `TemporaryFailureError` when the service is
+    unavailable for now or the stream breaks off, `PermanentFailureError` when it rejects the
+    request or the generation fails.
+    """
+
+    def stream(self, *, system: str, prompt: str) -> AsyncGenerator[LLMEvent]:
+        """`TextDelta`s as they are written, then exactly one `Completed`.
+
+        Close the generator (`contextlib.aclosing`) to abandon the request early.
+        """
         ...

@@ -35,6 +35,16 @@ services:
       RERANK_ENABLED: ${RERANK_ENABLED:-true}
       RERANK_MODEL: ${RERANK_MODEL:-rerank-2.5-lite}
       RERANK_TIMEOUT_SECONDS: ${RERANK_TIMEOUT_SECONDS:-10}
+      # Chat answers. Without a key, chat answers 503.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_BASE_URL: ${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
+      CHAT_MODEL: ${CHAT_MODEL:-gemini-helium}
+      CHAT_THINKING_LEVEL: ${CHAT_THINKING_LEVEL:-low}
+      CHAT_MAX_OUTPUT_TOKENS: ${CHAT_MAX_OUTPUT_TOKENS:-2048}
+      CHAT_TIMEOUT_SECONDS: ${CHAT_TIMEOUT_SECONDS:-60}
+      CHAT_CONTEXT_CHUNKS: ${CHAT_CONTEXT_CHUNKS:-8}
+      CHAT_MAX_CONTEXT_CHARS: ${CHAT_MAX_CONTEXT_CHARS:-24000}
+      CHAT_MIN_RERANK_SCORE: ${CHAT_MIN_RERANK_SCORE:-0.4}
     volumes:
       - storage:/data/storage
     ports:

@@ -8,6 +8,7 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.adapters.gemini_llm_client import GeminiLLMClient
 from app.adapters.voyage_embedder import VoyageEmbedder
 from app.adapters.voyage_reranker import VoyageReranker
 from app.core.config import Settings
@@ -143,6 +144,7 @@ def offline_settings(**overrides: object) -> Settings:
         "jwt_secret": "x" * 32,
         "celery_broker_url": "memory://",
         "voyage_api_key": None,
+        "gemini_api_key": None,
     }
     return Settings(_env_file=None, **{**values, **overrides})  # type: ignore[arg-type]
 
@@ -174,4 +176,23 @@ async def test_without_a_key_search_is_off_and_says_so_once(
     assert (resources.embedder, resources.reranker) == (None, None)
     [warning] = [r for r in caplog.records if r.getMessage() == "search disabled"]
     assert vars(warning)["reason"] == "VOYAGE_API_KEY is not set"
+    await resources.aclose()
+
+
+async def test_chat_uses_gemini_when_a_key_is_set() -> None:
+    resources = build_resources(offline_settings(gemini_api_key="not-real"))
+
+    assert isinstance(resources.llm, GeminiLLMClient)
+    await resources.aclose()
+
+
+async def test_without_a_gemini_key_chat_is_off_and_says_so_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    resources = build_resources(offline_settings(voyage_api_key="pa-not-real"))
+
+    assert resources.llm is None
+    assert resources.embedder is not None  # search is unaffected
+    [warning] = [r for r in caplog.records if r.getMessage() == "chat disabled"]
+    assert vars(warning)["reason"] == "GEMINI_API_KEY is not set"
     await resources.aclose()
