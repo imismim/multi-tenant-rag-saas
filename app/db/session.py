@@ -4,9 +4,15 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 
-def create_engine(database_url: str) -> AsyncEngine:
+def create_engine(database_url: str, *, pooled: bool = True) -> AsyncEngine:
+    """`pooled=False` opens a connection per session: for engines used from more than one
+    event loop (the worker runs each task in a new loop); pooled connections belong to a loop.
+    """
+    if not pooled:
+        return create_async_engine(database_url, poolclass=NullPool)
     return create_async_engine(database_url, pool_pre_ping=True)
 
 

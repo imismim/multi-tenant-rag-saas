@@ -21,7 +21,7 @@ from app.domain.errors import (
 from app.repositories.documents import DocumentRepository
 from app.services.documents import DocumentService
 from app.services.transaction import TransactionHooks
-from tests.fakes import FakeDocumentRepository, FakeFileStorage
+from tests.fakes import FakeDocumentRepository, FakeFileStorage, FakeIndexingQueue
 
 MAX = 1000
 PDF = b"%PDF-1.7\n" + b"x" * 100
@@ -66,23 +66,35 @@ def hooks() -> TransactionHooks:
     return TransactionHooks()
 
 
+@pytest.fixture
+def queue() -> FakeIndexingQueue:
+    return FakeIndexingQueue()
+
+
 def make_service(
-    documents: FakeDocumentRepository, storage: FakeFileStorage, hooks: TransactionHooks
+    documents: FakeDocumentRepository,
+    storage: FakeFileStorage,
+    hooks: TransactionHooks,
+    queue: FakeIndexingQueue | None = None,
 ) -> DocumentService:
     return DocumentService(
         # The fake mirrors DocumentRepository's interface; see tests/fakes.py.
         documents=cast(DocumentRepository, documents),
         storage=storage,
         hooks=hooks,
+        queue=queue or FakeIndexingQueue(),
         max_upload_bytes=MAX,
     )
 
 
 @pytest.fixture
 def service(
-    documents: FakeDocumentRepository, storage: FakeFileStorage, hooks: TransactionHooks
+    documents: FakeDocumentRepository,
+    storage: FakeFileStorage,
+    hooks: TransactionHooks,
+    queue: FakeIndexingQueue,
 ) -> DocumentService:
-    return make_service(documents, storage, hooks)
+    return make_service(documents, storage, hooks, queue)
 
 
 # --- Upload ---
@@ -323,3 +335,122 @@ async def test_failure_to_delete_a_file_after_commit_is_logged_not_raised(
 
     record = next(r for r in caplog.records if r.levelno == logging.WARNING)
     assert vars(record)["storage_key"] == f"{actor.workspace_id}/{document.id}"
+
+
+# --- Indexing ---
+
+
+async def test_upload_enqueues_the_document_once_the_transaction_commits(
+    service: DocumentService, hooks: TransactionHooks, queue: FakeIndexingQueue
+) -> None:
+    actor = member()
+    document = await service.upload(actor, "a.txt", stream(b"content"))
+
+    assert queue.enqueued == []  # a worker must never see an uncommitted document
+    await hooks.committed()
+    assert queue.enqueued == [(actor.workspace_id, document.id)]
+
+
+async def test_upload_that_rolls_back_enqueues_nothing(
+    service: DocumentService, hooks: TransactionHooks, queue: FakeIndexingQueue
+) -> None:
+    await service.upload(member(), "a.txt", stream(b"content"))
+
+    await hooks.rolled_back()
+
+    assert queue.enqueued == []
+
+
+async def test_duplicate_upload_enqueues_nothing(
+    service: DocumentService, hooks: TransactionHooks, queue: FakeIndexingQueue
+) -> None:
+    actor = member()
+    await service.upload(actor, "a.txt", stream(b"same"))
+    await hooks.committed()
+    queue.enqueued.clear()
+
+    with pytest.raises(ConflictError):
+        await service.upload(actor, "b.txt", stream(b"same"))
+    await hooks.rolled_back()
+
+    assert queue.enqueued == []
+
+
+async def test_an_enqueue_failure_is_logged_and_the_document_stays_pending(
+    service: DocumentService,
+    documents: FakeDocumentRepository,
+    hooks: TransactionHooks,
+    queue: FakeIndexingQueue,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    queue.fail_with = ConnectionError("broker down")
+    actor = member()
+    document = await service.upload(actor, "a.txt", stream(b"content"))
+
+    await hooks.committed()  # does not raise
+
+    assert documents.documents[document.id].status is DocumentStatus.PENDING
+    [record] = [r for r in caplog.records if r.getMessage() == "could not enqueue indexing"]
+    assert vars(record)["workspace_id"] == str(actor.workspace_id)
+    assert vars(record)["document_id"] == str(document.id)
+
+
+@pytest.mark.parametrize(
+    "status", [DocumentStatus.PENDING, DocumentStatus.READY, DocumentStatus.FAILED]
+)
+async def test_reindex_resets_the_document_and_enqueues_it_after_commit(
+    service: DocumentService,
+    documents: FakeDocumentRepository,
+    hooks: TransactionHooks,
+    queue: FakeIndexingQueue,
+    status: DocumentStatus,
+) -> None:
+    actor = member()
+    document = await service.upload(actor, "a.txt", stream(b"content"))
+    await hooks.committed()
+    queue.enqueued.clear()
+    documents._update(actor.workspace_id, document.id, status=status, error_message="Old.")
+
+    reindexed = await service.reindex(actor, document.id)
+
+    assert (reindexed.status, reindexed.error_message) == (DocumentStatus.PENDING, None)
+    assert queue.enqueued == []
+    await hooks.committed()
+    assert queue.enqueued == [(actor.workspace_id, document.id)]
+
+
+async def test_reindex_while_processing_is_a_conflict(
+    service: DocumentService,
+    documents: FakeDocumentRepository,
+    hooks: TransactionHooks,
+    queue: FakeIndexingQueue,
+) -> None:
+    actor = member()
+    document = await service.upload(actor, "a.txt", stream(b"content"))
+    await hooks.committed()
+    queue.enqueued.clear()
+    await documents.claim(actor.workspace_id, document.id)
+
+    with pytest.raises(ConflictError) as exc_info:
+        await service.reindex(actor, document.id)
+    await hooks.rolled_back()
+
+    assert exc_info.value.code == "document_processing"
+    assert documents.documents[document.id].status is DocumentStatus.PROCESSING
+    assert queue.enqueued == []
+
+
+async def test_reindex_of_unknown_or_foreign_document_is_not_found(
+    service: DocumentService, hooks: TransactionHooks, queue: FakeIndexingQueue
+) -> None:
+    document = await service.upload(member(), "a.txt", stream(b"content"))
+    await hooks.committed()
+    queue.enqueued.clear()
+
+    with pytest.raises(NotFoundError):
+        await service.reindex(member(), document.id)
+    with pytest.raises(NotFoundError):
+        await service.reindex(member(), uuid.uuid4())
+    await hooks.committed()
+
+    assert queue.enqueued == []

@@ -1,5 +1,5 @@
-"""App and client for API tests marked `db`: real sessions on the test DB, fake refresh store
-and fake file storage."""
+"""App and client for API tests marked `db`: real sessions on the test DB, fake refresh store,
+fake file storage and a fake indexing queue."""
 
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -18,7 +18,7 @@ from app.main import create_app
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
 from tests.api.helpers import bearer
-from tests.fakes import FakeFileStorage, FakeRefreshTokenStore
+from tests.fakes import FakeFileStorage, FakeIndexingQueue, FakeRefreshTokenStore
 
 
 @pytest.fixture
@@ -33,11 +33,17 @@ def file_storage() -> FakeFileStorage:
 
 
 @pytest.fixture
+def indexing_queue() -> FakeIndexingQueue:
+    return FakeIndexingQueue()
+
+
+@pytest.fixture
 def app(
     docker_settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
     hasher: PasswordHasher,
     file_storage: FakeFileStorage,
+    indexing_queue: FakeIndexingQueue,
 ) -> FastAPI:
     # Policies the tests assert on are pinned, so a local .env cannot change the results.
     app = create_app(docker_settings.model_copy(update={"password_min_length": 12}))
@@ -47,6 +53,7 @@ def app(
         session_factory=session_factory,
         password_hasher=hasher,
         file_storage=file_storage,
+        indexing_queue=indexing_queue,
     )
     store = FakeRefreshTokenStore()
     app.dependency_overrides[get_refresh_token_store] = lambda: store

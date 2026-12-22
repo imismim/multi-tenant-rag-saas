@@ -6,7 +6,7 @@ from functools import partial
 from app.core.logging import get_logger
 from app.domain.entities import Document, DocumentPage, DocumentStatus, Membership
 from app.domain.errors import ConflictError, NotFoundError
-from app.domain.ports import FileStorage
+from app.domain.ports import FileStorage, IndexingQueue
 from app.domain.uploads import UploadInspector, check_filename
 from app.repositories.documents import DocumentRepository
 from app.services.transaction import TransactionHooks
@@ -49,11 +49,12 @@ class DocumentDownload:
 
 
 class DocumentService:
-    """A workspace's documents: upload, list, read, download and delete.
+    """A workspace's documents: upload, list, read, download, delete and reindex.
 
     Methods take the caller's `Membership` (from `WorkspaceService.authorize`), so the
     workspace id always comes from a verified membership. Any member may do everything.
-    Stored files follow the request transaction through `TransactionHooks`.
+    Stored files and indexing messages follow the request transaction through
+    `TransactionHooks`: a worker never sees a document that was not committed.
     """
 
     def __init__(
@@ -62,11 +63,13 @@ class DocumentService:
         documents: DocumentRepository,
         storage: FileStorage,
         hooks: TransactionHooks,
+        queue: IndexingQueue,
         max_upload_bytes: int,
     ) -> None:
         self._documents = documents
         self._storage = storage
         self._hooks = hooks
+        self._queue = queue
         self._max_upload_bytes = max_upload_bytes
 
     async def upload(
@@ -107,6 +110,7 @@ class DocumentService:
         except ConflictError:
             logger.info("duplicate document rejected", extra={**context, "status": "duplicate"})
             raise
+        self._hooks.after_commit(partial(self._enqueue, actor.workspace_id, document_id))
         logger.info("document uploaded", extra={**context, "status": document.status.value})
         return document
 
@@ -162,6 +166,42 @@ class DocumentService:
                 "status": document.status.value,
             },
         )
+
+    async def reindex(self, actor: Membership, document_id: uuid.UUID) -> Document:
+        """Set the document `pending` again and queue it once the transaction commits.
+
+        Any status but `processing` (`ConflictError("document_processing")`). A `ready`
+        document keeps its chunks, still searchable, until the new run replaces them.
+        """
+        document = await self._documents.mark_pending(actor.workspace_id, document_id)
+        if document is None:
+            await self.get(actor, document_id)  # NotFoundError if there is no such document
+            raise ConflictError(
+                "The document is being indexed right now; try again when it is done.",
+                code="document_processing",
+            )
+        self._hooks.after_commit(partial(self._enqueue, actor.workspace_id, document_id))
+        logger.info(
+            "document reindex requested",
+            extra={
+                "workspace_id": str(actor.workspace_id),
+                "document_id": str(document_id),
+                "status": document.status.value,
+            },
+        )
+        return document
+
+    async def _enqueue(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Best effort, after commit: on failure the document stays `pending` and is logged;
+        a member recovers it with reindex."""
+        try:
+            await self._queue.enqueue(workspace_id, document_id)
+        except Exception:
+            logger.warning(
+                "could not enqueue indexing",
+                extra={"workspace_id": str(workspace_id), "document_id": str(document_id)},
+                exc_info=True,
+            )
 
     async def _discard(self, key: str) -> None:
         """Best-effort removal of a stored file; a failure is logged by key, never raised."""

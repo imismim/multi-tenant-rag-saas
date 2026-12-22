@@ -13,12 +13,13 @@ from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.adapters.celery_indexing_queue import CeleryIndexingQueue
 from app.adapters.local_file_storage import LocalFileStorage
 from app.adapters.redis_refresh_token_store import RedisRefreshTokenStore
 from app.core.config import Settings
 from app.core.security import AccessTokenCodec, PasswordHasher
 from app.db.session import create_engine, create_session_factory
-from app.domain.ports import FileStorage, RefreshTokenStore
+from app.domain.ports import FileStorage, IndexingQueue, RefreshTokenStore
 from app.repositories.documents import DocumentRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
@@ -44,6 +45,7 @@ class AppResources:
     password_hasher: PasswordHasher
     access_tokens: AccessTokenCodec
     file_storage: FileStorage
+    indexing_queue: IndexingQueue
 
     async def start(self) -> None:
         """Fail at startup, not on the first upload, if the storage root cannot be created."""
@@ -68,6 +70,7 @@ def build_resources(settings: Settings) -> AppResources:
             ttl=timedelta(minutes=settings.access_token_ttl_minutes),
         ),
         file_storage=LocalFileStorage(settings.storage_root),
+        indexing_queue=CeleryIndexingQueue(settings.celery_broker_url),  # connects lazily
     )
 
 
@@ -157,5 +160,6 @@ def get_document_service(
         documents=DocumentRepository(session),
         storage=resources.file_storage,
         hooks=hooks,
+        queue=resources.indexing_queue,
         max_upload_bytes=resources.settings.max_upload_bytes,
     )

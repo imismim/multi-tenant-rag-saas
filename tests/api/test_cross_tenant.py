@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from app.domain.entities import WorkspaceRole
 from tests.api.conftest import AddMember, Caller, MakeUser
 from tests.api.helpers import assert_error, upload
-from tests.fakes import FakeFileStorage
+from tests.fakes import FakeFileStorage, FakeIndexingQueue
 
 pytestmark = pytest.mark.db
 
@@ -177,6 +177,7 @@ async def test_documents_of_other_workspace_are_404_for_every_endpoint(
         await client.get(f"/workspaces/{b}/documents/{doc_b}", headers=alice.headers),
         await client.get(f"/workspaces/{b}/documents/{doc_b}/file", headers=alice.headers),
         await client.delete(f"/workspaces/{b}/documents/{doc_b}", headers=alice.headers),
+        await client.post(f"/workspaces/{b}/documents/{doc_b}/reindex", headers=alice.headers),
     ]
 
     for response in responses:
@@ -197,6 +198,7 @@ async def test_other_workspaces_document_ids_under_own_workspace_are_404(
         await client.get(f"/workspaces/{a}/documents/{doc_b}", headers=alice.headers),
         await client.get(f"/workspaces/{a}/documents/{doc_b}/file", headers=alice.headers),
         await client.delete(f"/workspaces/{a}/documents/{doc_b}", headers=alice.headers),
+        await client.post(f"/workspaces/{a}/documents/{doc_b}/reindex", headers=alice.headers),
     ]
 
     for response in responses:
@@ -248,3 +250,23 @@ async def test_upload_into_other_workspace_is_404_and_stores_nothing(
     assert file_storage.files == stored_before
     listed = await client.get(f"/workspaces/{b}/documents", headers=bob.headers)
     assert listed.json()["total"] == 1
+
+
+async def test_reindex_of_another_workspaces_document_enqueues_nothing_and_changes_nothing(
+    client: AsyncClient,
+    tenants: tuple[Caller, Caller, str, str],
+    documents: tuple[str, str],
+    indexing_queue: FakeIndexingQueue,
+) -> None:
+    alice, bob, a, b = tenants
+    _, doc_b = documents
+    indexing_queue.enqueued.clear()
+
+    in_b = await client.post(f"/workspaces/{b}/documents/{doc_b}/reindex", headers=alice.headers)
+    via_a = await client.post(f"/workspaces/{a}/documents/{doc_b}/reindex", headers=alice.headers)
+
+    assert_error(in_b, 404, "not_found")
+    assert_error(via_a, 404, "not_found")
+    assert indexing_queue.enqueued == []
+    response = await client.get(f"/workspaces/{b}/documents/{doc_b}", headers=bob.headers)
+    assert response.json()["status"] == "pending"

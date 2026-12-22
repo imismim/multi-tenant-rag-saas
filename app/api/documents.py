@@ -67,7 +67,8 @@ async def _chunks(file: UploadFile) -> AsyncIterator[bytes]:
 async def upload_document(
     request: Request, actor: AsMember, _: UploadSizeLimit, documents: Documents
 ) -> DocumentResponse:
-    """Upload one file (multipart field `file`). It is stored and recorded as `pending`."""
+    """Upload one file (multipart field `file`). It is stored, recorded as `pending` and
+    queued for indexing."""
     async with request.form(max_files=1) as form:
         file = form.get("file")
         if not isinstance(file, UploadFile):
@@ -120,3 +121,14 @@ async def delete_document(
 ) -> Response:
     await documents.delete(actor, document_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{document_id}/reindex", status_code=status.HTTP_202_ACCEPTED)
+async def reindex_document(
+    document_id: uuid.UUID, actor: AsMember, documents: Documents
+) -> DocumentResponse:
+    """Index the document again. 409 `document_processing` while it is being indexed.
+
+    A `ready` document keeps its chunks until the new run replaces them.
+    """
+    return DocumentResponse.of(await documents.reindex(actor, document_id))
