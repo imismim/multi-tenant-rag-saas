@@ -31,6 +31,8 @@ jobs:
       # CI's database is throwaway, so DB tests may share it.
       TEST_DATABASE_URL: postgresql+asyncpg://rag:rag@localhost:5432/rag
       REDIS_URL: redis://localhost:6379/0
+      # No RabbitMQ in CI: tests use a fake queue and kombu's in-memory transport.
+      CELERY_BROKER_URL: memory://
       # Throwaway value for CI only; not used anywhere else.
       JWT_SECRET: ci-only-secret-0123456789abcdefghijklmnop
     steps:

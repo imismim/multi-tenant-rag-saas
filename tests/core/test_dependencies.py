@@ -123,6 +123,7 @@ async def test_start_creates_the_storage_root(tmp_path: Path) -> None:
         database_url="postgresql+asyncpg://unused@localhost/unused",
         redis_url="redis://localhost:6379/0",
         jwt_secret="x" * 32,
+        celery_broker_url="memory://",
         storage_root=root,
     )
     resources = build_resources(settings)  # engine and Redis connect lazily

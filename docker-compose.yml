@@ -14,6 +14,7 @@ services:
       PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
       STORAGE_ROOT: /data/storage
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-20971520}
+      CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:?set in .env}:${RABBITMQ_DEFAULT_PASS:?set in .env}@rabbitmq:5672//
     volumes:
       - storage:/data/storage
     ports:
