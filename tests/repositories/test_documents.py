@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import DocumentModel
@@ -192,3 +193,128 @@ async def test_deleting_the_uploader_keeps_the_document(
     kept = await documents.get(workspace.id, document.id)
     assert kept is not None
     assert kept.uploaded_by is None
+
+
+# --- Indexing state ---
+
+PROCESSING, FAILED = DocumentStatus.PROCESSING, DocumentStatus.FAILED
+
+
+async def test_new_documents_have_no_indexing_results(
+    documents: DocumentRepository, workspace: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+
+    assert (document.chunk_count, document.indexed_at) == (None, None)
+
+
+async def test_claim_marks_the_document_processing(
+    documents: DocumentRepository, workspace: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+
+    claimed = await documents.claim(workspace.id, document.id)
+
+    assert claimed is not None
+    assert claimed.status is PROCESSING
+    assert await documents.get(workspace.id, document.id) == claimed
+
+
+async def test_claim_of_a_missing_or_foreign_document_is_none(
+    documents: DocumentRepository, workspace: Workspace, other: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+
+    assert await documents.claim(other.id, document.id) is None
+    assert await documents.claim(workspace.id, uuid.uuid4()) is None
+    unchanged = await documents.get(workspace.id, document.id)
+    assert unchanged is not None
+    assert unchanged.status is PENDING
+
+
+async def test_get_for_update_is_scoped_to_the_workspace(
+    documents: DocumentRepository, workspace: Workspace, other: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+
+    assert await documents.get_for_update(workspace.id, document.id) == document
+    assert await documents.get_for_update(other.id, document.id) is None
+
+
+async def test_mark_ready_records_the_result_and_clears_the_error(
+    session: AsyncSession, documents: DocumentRepository, workspace: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+    await set_row(session, document.id, status=FAILED, error_message="Earlier failure.")
+
+    await documents.mark_ready(workspace.id, document.id, chunk_count=7)
+
+    ready = await documents.get(workspace.id, document.id)
+    assert ready is not None
+    assert (ready.status, ready.chunk_count, ready.error_message) == (READY, 7, None)
+    assert ready.indexed_at is not None
+    assert ready.indexed_at.tzinfo is not None
+
+
+async def test_mark_failed_records_the_message_and_clears_the_results(
+    documents: DocumentRepository, workspace: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+    await documents.mark_ready(workspace.id, document.id, chunk_count=3)
+
+    await documents.mark_failed(workspace.id, document.id, error_message="The PDF is broken.")
+
+    failed = await documents.get(workspace.id, document.id)
+    assert failed is not None
+    assert (failed.status, failed.error_message) == (FAILED, "The PDF is broken.")
+    assert (failed.chunk_count, failed.indexed_at) == (None, None)
+
+
+async def test_state_changes_are_scoped_to_the_workspace(
+    documents: DocumentRepository, workspace: Workspace, other: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+
+    await documents.mark_ready(other.id, document.id, chunk_count=1)
+    await documents.mark_failed(other.id, document.id, error_message="no")
+    assert await documents.mark_pending(other.id, document.id) is None
+
+    assert await documents.get(workspace.id, document.id) == document
+
+
+@pytest.mark.parametrize("status", [PENDING, READY, FAILED])
+async def test_mark_pending_resets_any_status_but_processing(
+    session: AsyncSession,
+    documents: DocumentRepository,
+    workspace: Workspace,
+    status: DocumentStatus,
+) -> None:
+    document = await add(documents, workspace.id)
+    await documents.mark_ready(workspace.id, document.id, chunk_count=2)
+    await set_row(session, document.id, status=status, error_message="Old error.")
+
+    pending = await documents.mark_pending(workspace.id, document.id)
+
+    assert pending is not None
+    assert (pending.status, pending.error_message) == (PENDING, None)
+    assert (pending.chunk_count, pending.indexed_at) == (None, None)
+
+
+async def test_mark_pending_leaves_a_processing_document_alone(
+    documents: DocumentRepository, workspace: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+    claimed = await documents.claim(workspace.id, document.id)
+
+    assert await documents.mark_pending(workspace.id, document.id) is None
+    assert await documents.get(workspace.id, document.id) == claimed
+
+
+async def test_chunk_count_cannot_be_negative(
+    session: AsyncSession, documents: DocumentRepository, workspace: Workspace
+) -> None:
+    document = await add(documents, workspace.id)
+
+    with pytest.raises(IntegrityError, match="ck_documents_chunk_count_non_negative"):
+        async with session.begin_nested():
+            await set_row(session, document.id, chunk_count=-1)

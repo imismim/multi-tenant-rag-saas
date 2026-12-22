@@ -100,6 +100,8 @@ class FakeDocumentRepository:
             uploaded_by=uploaded_by,
             created_at=now,
             updated_at=now,
+            chunk_count=None,
+            indexed_at=None,
         )
         self.documents[document_id] = document
         return document

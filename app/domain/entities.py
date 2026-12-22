@@ -104,6 +104,9 @@ class Document:
     uploaded_by: uuid.UUID | None  # None once the uploader's account is deleted
     created_at: datetime
     updated_at: datetime
+    # Results of the last successful indexing run; set while `ready`, None otherwise.
+    chunk_count: int | None
+    indexed_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,3 +115,29 @@ class DocumentPage:
 
     items: list[Document]
     total: int
+
+
+@dataclass(frozen=True, slots=True)
+class NewChunk:
+    """A chunk to store: a piece of a document's text and its embedding."""
+
+    ordinal: int  # position in the document, from 0
+    page: int | None  # 1-based PDF page; None for text and Markdown
+    text: str
+    embedding: list[float]
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """A stored piece of a document's text. Tenant data: always scoped by `workspace_id`.
+
+    The embedding is not loaded with it; it is only used inside search queries.
+    """
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    document_id: uuid.UUID
+    ordinal: int
+    page: int | None
+    text: str
+    created_at: datetime

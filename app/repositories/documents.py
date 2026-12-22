@@ -1,6 +1,7 @@
 import uuid
+from typing import Any
 
-from sqlalchemy import ColumnElement, delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,8 @@ def _to_entity(model: DocumentModel) -> Document:
         uploaded_by=model.uploaded_by,
         created_at=model.created_at,
         updated_at=model.updated_at,
+        chunk_count=model.chunk_count,
+        indexed_at=model.indexed_at,
     )
 
 
@@ -116,3 +119,93 @@ class DocumentRepository:
             .returning(DocumentModel.id)
         )
         return deleted is not None
+
+    # --- Indexing state ---
+
+    async def claim(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> Document | None:
+        """Mark the document `processing` (whatever its status) and return it.
+
+        None if the workspace has no such document. The UPDATE locks the row until the
+        transaction ends.
+        """
+        return await self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.PROCESSING,
+            chunk_count=None,
+            indexed_at=None,
+        )
+
+    async def get_for_update(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Document | None:
+        """Like `get`, but locks the row (SELECT ... FOR UPDATE) until the transaction ends."""
+        model = await self._session.scalar(
+            select(DocumentModel)
+            .where(DocumentModel.workspace_id == workspace_id, DocumentModel.id == document_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return _to_entity(model) if model is not None else None
+
+    async def mark_ready(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID, *, chunk_count: int
+    ) -> None:
+        await self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.READY,
+            error_message=None,
+            chunk_count=chunk_count,
+            indexed_at=func.now(),
+        )
+
+    async def mark_failed(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID, *, error_message: str
+    ) -> None:
+        await self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.FAILED,
+            error_message=error_message,
+            chunk_count=None,
+            indexed_at=None,
+        )
+
+    async def mark_pending(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Document | None:
+        """Queue the document for indexing again, unless it is `processing` right now.
+
+        None if the workspace has no such document or it is `processing`; one atomic
+        UPDATE, so a worker claiming it concurrently cannot be overwritten.
+        """
+        return await self._update(
+            workspace_id,
+            document_id,
+            DocumentModel.status != DocumentStatus.PROCESSING,
+            status=DocumentStatus.PENDING,
+            error_message=None,
+            chunk_count=None,
+            indexed_at=None,
+        )
+
+    async def _update(
+        self,
+        workspace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *conditions: ColumnElement[bool],
+        **values: Any,  # Any: column values of mixed types, checked by SQLAlchemy
+    ) -> Document | None:
+        model = await self._session.scalar(
+            update(DocumentModel)
+            .where(
+                DocumentModel.workspace_id == workspace_id,
+                DocumentModel.id == document_id,
+                *conditions,
+            )
+            .values(**values)
+            .returning(DocumentModel)
+            .execution_options(populate_existing=True)
+        )
+        return _to_entity(model) if model is not None else None

@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.db.models import EMBEDDING_DIMENSION, ChunkModel
 
 VALID: dict[str, Any] = {
     "database_url": "postgresql+asyncpg://unused@localhost/unused",
@@ -118,3 +119,10 @@ def test_voyage_api_key_is_not_exposed_in_repr() -> None:
     assert "voyage-secret-key" not in repr(settings)
     assert settings.voyage_api_key is not None
     assert settings.voyage_api_key.get_secret_value() == "voyage-secret-key"
+
+
+def test_embedding_dimension_default_matches_the_chunks_vector_column() -> None:
+    """Changing either one alone breaks inserts: a new dimension needs a migration."""
+    column_dimension = ChunkModel.__table__.c.embedding.type.dim
+
+    assert make_settings().embedding_dimension == column_dimension == EMBEDDING_DIMENSION
