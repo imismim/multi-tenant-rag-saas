@@ -1,11 +1,24 @@
 """In-memory fakes for the ports in `app/domain/ports.py`. No network, no Docker."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
+from typing import cast
 
-from app.domain.entities import Document, DocumentPage, DocumentStatus, RefreshTokenRecord
+from app.domain.entities import (
+    Chunk,
+    Document,
+    DocumentPage,
+    DocumentStatus,
+    NewChunk,
+    RefreshTokenRecord,
+)
 from app.domain.errors import ConflictError, NotFoundError
+from app.repositories.chunks import ChunkRepository
+from app.repositories.documents import DocumentRepository
+from app.services.indexing import IndexingRepositories
 
 
 class FakeRefreshTokenStore:
@@ -70,6 +83,8 @@ class FakeDocumentRepository:
 
     def __init__(self) -> None:
         self.documents: dict[uuid.UUID, Document] = {}
+        # Every status a document was given after its upload, in order.
+        self.status_history: dict[uuid.UUID, list[DocumentStatus]] = {}
 
     async def add(
         self,
@@ -131,3 +146,144 @@ class FakeDocumentRepository:
             return False
         del self.documents[document_id]
         return True
+
+    async def claim(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> Document | None:
+        return self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.PROCESSING,
+            chunk_count=None,
+            indexed_at=None,
+        )
+
+    async def get_for_update(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Document | None:
+        return await self.get(workspace_id, document_id)
+
+    async def mark_ready(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID, *, chunk_count: int
+    ) -> None:
+        self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.READY,
+            error_message=None,
+            chunk_count=chunk_count,
+            indexed_at=datetime.now(UTC),
+        )
+
+    async def mark_failed(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID, *, error_message: str
+    ) -> None:
+        self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.FAILED,
+            error_message=error_message,
+            chunk_count=None,
+            indexed_at=None,
+        )
+
+    async def mark_pending(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Document | None:
+        document = await self.get(workspace_id, document_id)
+        if document is None or document.status is DocumentStatus.PROCESSING:
+            return None
+        return self._update(
+            workspace_id,
+            document_id,
+            status=DocumentStatus.PENDING,
+            error_message=None,
+            chunk_count=None,
+            indexed_at=None,
+        )
+
+    def _update(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID, **values: object
+    ) -> Document | None:
+        document = self.documents.get(document_id)
+        if document is None or document.workspace_id != workspace_id:
+            return None
+        updated = replace(document, **values, updated_at=datetime.now(UTC))  # type: ignore[arg-type]
+        self.documents[document_id] = updated
+        self.status_history.setdefault(document_id, []).append(updated.status)
+        return updated
+
+
+class FakeChunkRepository:
+    """In-memory stand-in for `ChunkRepository`; like the fake above, not a port."""
+
+    def __init__(self) -> None:
+        self.chunks: dict[tuple[uuid.UUID, uuid.UUID], list[NewChunk]] = {}
+
+    async def replace(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID, chunks: Sequence[NewChunk]
+    ) -> None:
+        self.chunks[(workspace_id, document_id)] = sorted(chunks, key=lambda c: c.ordinal)
+
+    async def delete_for_document(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> int:
+        return len(self.chunks.pop((workspace_id, document_id), []))
+
+    async def list_for_document(
+        self, workspace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> list[Chunk]:
+        return [
+            Chunk(
+                id=uuid.uuid5(document_id, str(chunk.ordinal)),
+                workspace_id=workspace_id,
+                document_id=document_id,
+                ordinal=chunk.ordinal,
+                page=chunk.page,
+                text=chunk.text,
+                created_at=datetime.now(UTC),
+            )
+            for chunk in self.chunks.get((workspace_id, document_id), [])
+        ]
+
+
+class FakeEmbedder:
+    """Vectors of a fixed dimension; each vector's values are the text's length.
+
+    `fail_with` makes every call raise; `on_call` runs before each call returns, so tests
+    can change the world while "the embedding service" is busy.
+    """
+
+    def __init__(self, dimension: int = 4) -> None:
+        self.dimension = dimension
+        self.calls: list[list[str]] = []
+        self.fail_with: Exception | None = None
+        self.on_call: Callable[[], None] | None = None
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        self.calls.append(list(texts))
+        if self.on_call is not None:
+            self.on_call()
+        if self.fail_with is not None:
+            raise self.fail_with
+        return [[float(len(text))] * self.dimension for text in texts]
+
+
+class FakeTransactions:
+    """A transaction factory for `IndexingService` over the in-memory repositories.
+
+    Records whether a transaction is open and how many were opened; no rollback.
+    """
+
+    def __init__(self, documents: FakeDocumentRepository, chunks: FakeChunkRepository) -> None:
+        # The fakes mirror the repositories' interfaces (see above).
+        self.repositories = IndexingRepositories(
+            documents=cast(DocumentRepository, documents), chunks=cast(ChunkRepository, chunks)
+        )
+        self.open = False
+        self.count = 0
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator[IndexingRepositories]:
+        assert not self.open, "transactions must not nest"
+        self.open, self.count = True, self.count + 1
+        try:
+            yield self.repositories
+        finally:
+            self.open = False
