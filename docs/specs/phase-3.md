@@ -89,6 +89,7 @@ Domain: `Chunk` entity (no embedding) and a `NewChunk` value (ordinal, page, tex
 class Embedder(Protocol):
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
 
+
 class IndexingQueue(Protocol):
     async def enqueue(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> None: ...
 ```
