@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.dependencies import AppResources
 from app.db.models import DocumentModel
-from app.domain.entities import WorkspaceRole
+from app.domain.entities import DocumentStatus, WorkspaceRole
 from tests.api.conftest import AddMember, Caller, MakeUser
 from tests.api.helpers import assert_error, upload
-from tests.fakes import FakeFileStorage
+from tests.fakes import FakeFileStorage, FakeIndexingQueue
 
 pytestmark = pytest.mark.db
 
@@ -33,6 +33,8 @@ DOCUMENT_FIELDS = {
     "uploaded_by",
     "created_at",
     "updated_at",
+    "chunk_count",
+    "indexed_at",
 }
 
 
@@ -91,6 +93,7 @@ async def test_upload_returns_202_with_the_pending_document(
     assert body["status"] == "pending"
     assert body["error_message"] is None
     assert body["uploaded_by"] == str(owner.id)
+    assert (body["chunk_count"], body["indexed_at"]) == (None, None)
     assert file_storage.files == {f"{workspace}/{body['id']}": PDF}
 
 
@@ -363,3 +366,136 @@ async def test_deleting_the_workspace_deletes_its_document_rows(
             .where(DocumentModel.workspace_id == uuid.UUID(workspace))
         )
     assert count == 0
+
+
+# --- Indexing: enqueue on upload, reindex ---
+
+
+async def set_status(
+    session_factory: async_sessionmaker[AsyncSession],
+    document_id: str,
+    status: DocumentStatus,
+    **values: object,
+) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            update(DocumentModel)
+            .where(DocumentModel.id == uuid.UUID(document_id))
+            .values(status=status, **values)
+        )
+        await session.commit()
+
+
+async def test_upload_enqueues_the_document_once(
+    client: AsyncClient, owner: Caller, workspace: str, indexing_queue: FakeIndexingQueue
+) -> None:
+    document = (await upload(client, workspace, owner.headers)).json()
+
+    assert indexing_queue.enqueued == [(uuid.UUID(workspace), uuid.UUID(document["id"]))]
+
+
+async def test_failed_uploads_enqueue_nothing(
+    client: AsyncClient, owner: Caller, workspace: str, indexing_queue: FakeIndexingQueue
+) -> None:
+    await upload(client, workspace, owner.headers, "a.txt", b"same")
+    indexing_queue.enqueued.clear()
+
+    duplicate = await upload(client, workspace, owner.headers, "b.txt", b"same")
+    invalid = await upload(client, workspace, owner.headers, "c.docx", b"text")
+
+    assert (duplicate.status_code, invalid.status_code) == (409, 415)
+    assert indexing_queue.enqueued == []
+
+
+async def test_an_enqueue_failure_still_returns_202_with_a_pending_document(
+    client: AsyncClient, owner: Caller, workspace: str, indexing_queue: FakeIndexingQueue
+) -> None:
+    indexing_queue.fail_with = ConnectionError("broker down")
+
+    response = await upload(client, workspace, owner.headers)
+
+    assert response.status_code == 202, response.text
+    document_url = url(workspace, f"/{response.json()['id']}")
+    assert (await client.get(document_url, headers=owner.headers)).json()["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "status", [DocumentStatus.PENDING, DocumentStatus.READY, DocumentStatus.FAILED]
+)
+async def test_reindex_returns_202_with_the_pending_document_and_enqueues_it(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    owner: Caller,
+    workspace: str,
+    indexing_queue: FakeIndexingQueue,
+    status: DocumentStatus,
+) -> None:
+    document = (await upload(client, workspace, owner.headers)).json()
+    await set_status(session_factory, document["id"], status, error_message="Old error.")
+    indexing_queue.enqueued.clear()
+
+    response = await client.post(
+        url(workspace, f"/{document['id']}/reindex"), headers=owner.headers
+    )
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert set(body) == DOCUMENT_FIELDS
+    assert (body["id"], body["status"], body["error_message"]) == (document["id"], "pending", None)
+    assert indexing_queue.enqueued == [(uuid.UUID(workspace), uuid.UUID(document["id"]))]
+
+
+async def test_reindex_while_processing_is_409_and_enqueues_nothing(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    owner: Caller,
+    workspace: str,
+    indexing_queue: FakeIndexingQueue,
+) -> None:
+    document = (await upload(client, workspace, owner.headers)).json()
+    await set_status(session_factory, document["id"], DocumentStatus.PROCESSING)
+    indexing_queue.enqueued.clear()
+
+    response = await client.post(
+        url(workspace, f"/{document['id']}/reindex"), headers=owner.headers
+    )
+
+    assert_error(response, 409, "document_processing")
+    assert indexing_queue.enqueued == []
+    document_url = url(workspace, f"/{document['id']}")
+    assert (await client.get(document_url, headers=owner.headers)).json()["status"] == "processing"
+
+
+async def test_reindex_of_unknown_document_is_404(
+    client: AsyncClient, owner: Caller, workspace: str, indexing_queue: FakeIndexingQueue
+) -> None:
+    response = await client.post(url(workspace, f"/{uuid.uuid4()}/reindex"), headers=owner.headers)
+
+    assert_error(response, 404, "not_found")
+    assert indexing_queue.enqueued == []
+
+
+async def test_a_plain_member_can_reindex(
+    client: AsyncClient,
+    make_user: MakeUser,
+    add_member: AddMember,
+    owner: Caller,
+    workspace: str,
+) -> None:
+    grace = await make_user("Grace")
+    await add_member(uuid.UUID(workspace), grace, WorkspaceRole.MEMBER)
+    document = (await upload(client, workspace, owner.headers)).json()
+
+    response = await client.post(
+        url(workspace, f"/{document['id']}/reindex"), headers=grace.headers
+    )
+
+    assert response.status_code == 202, response.text
+
+
+async def test_reindex_requires_a_token(client: AsyncClient, owner: Caller, workspace: str) -> None:
+    document = (await upload(client, workspace, owner.headers)).json()
+
+    response = await client.post(url(workspace, f"/{document['id']}/reindex"))
+
+    assert_error(response, 401, "invalid_token")

@@ -19,6 +19,8 @@ class DocumentResponse(BaseModel):
     uploaded_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    chunk_count: int | None  # set while `ready`
+    indexed_at: datetime | None  # when it last became `ready`
 
     @classmethod
     def of(cls, document: Document) -> "DocumentResponse":
@@ -33,6 +35,8 @@ class DocumentResponse(BaseModel):
             uploaded_by=document.uploaded_by,
             created_at=document.created_at,
             updated_at=document.updated_at,
+            chunk_count=document.chunk_count,
+            indexed_at=document.indexed_at,
         )
 
 

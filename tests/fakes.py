@@ -287,3 +287,16 @@ class FakeTransactions:
             yield self.repositories
         finally:
             self.open = False
+
+
+class FakeIndexingQueue:
+    """Records enqueued documents; `fail_with` makes `enqueue` raise (a broker outage)."""
+
+    def __init__(self) -> None:
+        self.enqueued: list[tuple[uuid.UUID, uuid.UUID]] = []
+        self.fail_with: Exception | None = None
+
+    async def enqueue(self, workspace_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.enqueued.append((workspace_id, document_id))
