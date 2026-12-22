@@ -75,3 +75,12 @@ class TemporaryFailureError(DomainError):
     """A dependency (such as the embedding service) is unavailable for now; retry later."""
 
     default_code = "temporarily_unavailable"
+
+
+class ServiceUnavailableError(DomainError):
+    """A feature cannot serve requests right now (a dependency is down or not configured).
+
+    The message is generic; the cause is logged, never returned.
+    """
+
+    default_code = "service_unavailable"

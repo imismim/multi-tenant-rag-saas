@@ -9,6 +9,7 @@ from typing import cast
 
 from app.domain.entities import (
     Chunk,
+    ChunkHit,
     Document,
     DocumentPage,
     DocumentStatus,
@@ -217,6 +218,24 @@ class FakeChunkRepository:
 
     def __init__(self) -> None:
         self.chunks: dict[tuple[uuid.UUID, uuid.UUID], list[NewChunk]] = {}
+        # Retrieval: each workspace's ranked hits per retriever, set by tests.
+        self.vector_hits: dict[uuid.UUID, list[ChunkHit]] = {}
+        self.text_hits: dict[uuid.UUID, list[ChunkHit]] = {}
+        self.searches: list[tuple[str, uuid.UUID, object, int]] = []  # (kind, ws, input, limit)
+        self.ef_searches: list[int] = []
+
+    async def vector_search(
+        self, workspace_id: uuid.UUID, embedding: Sequence[float], *, limit: int, ef_search: int
+    ) -> list[ChunkHit]:
+        self.searches.append(("vector", workspace_id, list(embedding), limit))
+        self.ef_searches.append(ef_search)
+        return self.vector_hits.get(workspace_id, [])[:limit]
+
+    async def text_search(
+        self, workspace_id: uuid.UUID, query: str, *, limit: int
+    ) -> list[ChunkHit]:
+        self.searches.append(("text", workspace_id, query, limit))
+        return self.text_hits.get(workspace_id, [])[:limit]
 
     async def replace(
         self, workspace_id: uuid.UUID, document_id: uuid.UUID, chunks: Sequence[NewChunk]
@@ -308,3 +327,18 @@ class FakeIndexingQueue:
         if self.fail_with is not None:
             raise self.fail_with
         self.enqueued.append((workspace_id, document_id))
+
+
+class FakeReranker:
+    """Scores each text from `scores` (default 0.0); `fail_with` makes every call raise."""
+
+    def __init__(self) -> None:
+        self.scores: dict[str, float] = {}
+        self.calls: list[tuple[str, list[str]]] = []
+        self.fail_with: Exception | None = None
+
+    async def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.calls.append((query, list(texts)))
+        if self.fail_with is not None:
+            raise self.fail_with
+        return [self.scores.get(text, 0.0) for text in texts]
