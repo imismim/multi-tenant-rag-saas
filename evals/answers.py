@@ -2,11 +2,12 @@
 
 import asyncio
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from app.domain.entities import Membership
 from app.services.answers import AnswerDone, AnswerService
+from app.services.search import SearchResult
 from evals.dataset import Question, contains_evidence
 
 # Waits after a failed answer; long enough for a per-minute rate limit to pass.
@@ -43,6 +44,20 @@ class AnswerResult:
         return self.done is not None and has_facts(self.done.answer, self.question.facts)
 
 
+class RecordedSearch:
+    """Stands in for `SearchService` with results found earlier, by question.
+
+    The model needs minutes for all questions; searching first means that no database
+    transaction, with its locks, stays open meanwhile.
+    """
+
+    def __init__(self, found: Mapping[str, SearchResult]) -> None:
+        self._found = found
+
+    async def search(self, actor: Membership, query: str, top_k: int | None = None) -> SearchResult:
+        return self._found[query]
+
+
 def has_facts(answer: str, facts: Sequence[Sequence[str]]) -> bool:
     """Whether `answer` has an alternative of every group, ignoring case and citation markers.
 
@@ -58,12 +73,15 @@ async def run_answers(
     questions: Sequence[Question],
     *,
     retry_delays: Sequence[float] = RETRY_DELAYS_SECONDS,
+    progress: Callable[[str], object] = lambda line: None,
 ) -> list[AnswerResult]:
     """One question at a time, to stay within the model's rate limit."""
-    return [
-        AnswerResult(question, await _answer(service, actor, question.text, retry_delays))
-        for question in questions
-    ]
+    results: list[AnswerResult] = []
+    for number, question in enumerate(questions, start=1):
+        done = await _answer(service, actor, question.text, retry_delays)
+        results.append(AnswerResult(question, done))
+        progress(f"answered {number} of {len(questions)}\n")
+    return results
 
 
 def answers_report(results: Sequence[AnswerResult]) -> str:

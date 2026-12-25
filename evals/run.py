@@ -7,13 +7,15 @@ import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from alembic import command
 from alembic.config import Config
 
 from app.core.config import Settings
 from app.core.dependencies import build_resources, get_answer_service, get_search_service
-from evals.answers import answers_report, run_answers
+from app.services.search import SearchResult, SearchService
+from evals.answers import RecordedSearch, answers_report, run_answers
 from evals.cache import CachedEmbedder, CachedReranker, EvalError, ResponseCache
 from evals.dataset import DatasetError, load_dataset
 from evals.report import CHECKED_STRATEGIES, regressions, retrieval_report
@@ -62,11 +64,24 @@ async def _run(settings: Settings, options: argparse.Namespace) -> int:
         async with resources.session_factory() as session:
             actor = await index_corpus(session, resources, embedder, dataset)
             run = await run_retrieval(session, resources, embedder, actor, dataset.questions)
-            sys.stdout.write(retrieval_report(run, dataset.questions))
+            found: dict[str, SearchResult] = {}
             if options.answers:
-                service = get_answer_service(resources, get_search_service(session, resources))
-                results = await run_answers(service, actor, dataset.questions)
-                sys.stdout.write("\n" + answers_report(results))
+                search = get_search_service(session, resources)
+                for question in dataset.questions:
+                    found[question.text] = await search.search(
+                        actor, question.text, settings.chat_context_chunks
+                    )
+        sys.stdout.write(retrieval_report(run, dataset.questions))
+        if options.answers:
+            # The stand-in has the one method the answer service calls.
+            recorded = cast(SearchService, RecordedSearch(found))
+            results = await run_answers(
+                get_answer_service(resources, recorded),
+                actor,
+                dataset.questions,
+                progress=sys.stderr.write,
+            )
+            sys.stdout.write("\n" + answers_report(results))
     finally:
         await resources.aclose()
 

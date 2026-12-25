@@ -6,9 +6,18 @@ from typing import cast
 import pytest
 
 from app.domain.entities import ChunkHit, Membership, WorkspaceRole
-from app.services.answers import AnswerDone, AnswerEvent, AnswerFailed, AnswerService, Source
-from evals.answers import AnswerResult, answers_report, has_facts, run_answers
+from app.services.answers import (
+    AnswerDone,
+    AnswerEvent,
+    AnswerFailed,
+    AnswerLimits,
+    AnswerService,
+    Source,
+)
+from app.services.search import RankedChunk, SearchResult, SearchService
+from evals.answers import AnswerResult, RecordedSearch, answers_report, has_facts, run_answers
 from evals.dataset import Question
+from tests.fakes import FakeLLMClient
 
 ANSWERABLE = Question("window", "How long?", "eu.md", "within 23 days", (("23",),), ("en",))
 UNANSWERABLE = Question("cup", "Who won?", None, None, (), ("en",))
@@ -92,3 +101,22 @@ async def test_failed_answers_are_retried_and_then_reported_as_errors() -> None:
 
     assert await ask(2) == done("23")
     assert await ask(3) is None
+
+
+async def test_answers_use_the_results_found_earlier() -> None:
+    evidence = ChunkHit(uuid.uuid4(), uuid.uuid4(), "eu.md", 0, None, "within 23 days", 1.0)
+    ranked = RankedChunk(rank=1, score=0.9, rrf_score=0.1, rerank_score=0.9, chunk=evidence)
+    found = SearchResult(query=ANSWERABLE.text, reranked=True, results=[ranked])
+    llm = FakeLLMClient()
+    llm.deltas = ["23 days [1]."]
+    service = AnswerService(
+        search=cast(SearchService, RecordedSearch({ANSWERABLE.text: found})),
+        llm=llm,
+        limits=AnswerLimits(context_chunks=8, max_context_chars=1000, min_rerank_score=0.4),
+    )
+    lines: list[str] = []
+
+    [result] = await run_answers(service, ACTOR, [ANSWERABLE], progress=lines.append)
+
+    assert (result.refusal_ok, result.citation_ok, result.facts_ok) == (True, True, True)
+    assert lines == ["answered 1 of 1\n"]
