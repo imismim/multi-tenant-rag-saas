@@ -19,11 +19,11 @@ Branch: `feature/evals` (from `develop`).
 
 ```
 evals/
-  corpus/          # about 12 Markdown documents
+  corpus/          # 15 Markdown documents
   questions.toml   # the dataset
   cache/           # recorded embeddings and rerank scores
   baseline.json    # accepted metrics, compared by --check
-  dataset.py  metrics.py  cache.py  answers.py  run.py
+  dataset.py  metrics.py  cache.py  retrieval.py  report.py  answers.py  run.py
 tests/evals/
 ```
 
@@ -32,8 +32,7 @@ with `tomllib`.
 
 ## Dataset
 
-- **Corpus:** about 12 documents, long enough for roughly 100 chunks in total at the default
-  chunk size. Several cover neighbouring topics (for example two return policies for different
+- **Corpus:** 15 documents, 85 chunks in total at the default chunk size. Several cover neighbouring topics (for example two return policies for different
   regions), so that finding the right chunk is not trivial. About 3 are in Ukrainian.
 - **Questions:** 40 answerable and 8 unanswerable. Of the answerable ones, about 26 are English,
   8 Ukrainian about Ukrainian documents, and 6 ask in one language about a document in the other.
@@ -62,6 +61,9 @@ exists in its document and in at least one chunk at the default settings.
 2. Run every question through each strategy.
 3. Roll back. Nothing stays in the database.
 
+Equal scores are ordered by chunk id, which is random, so the run gives chunks fixed ids inside
+its transaction; otherwise the metrics would change from run to run.
+
 | Strategy | How |
 |---|---|
 | `vector` | `ChunkRepository.vector_search` |
@@ -85,15 +87,18 @@ Options: `--check` exits with an error if a metric of `hybrid` or `hybrid+rerank
 - `CachedEmbedder` and `CachedReranker` wrap the ports. The key is a hash of model, input type,
   dimension and text (for reranking: model, query and text), so changed settings or texts miss
   the cache instead of returning stale values.
-- On a miss with `VOYAGE_API_KEY` set, the real adapter is called, paced and retried for the
-  rate limit, and the result is saved at once: an interrupted run continues where it stopped.
+- On a miss with `VOYAGE_API_KEY` set, the real adapter is called, retried when the rate
+  limit is hit, and the result is saved at once: an interrupted run continues where it stopped.
   Without a key a miss is an error that says so; CI has no key.
 - Vectors are stored as 32-bit floats. Entries a run no longer uses are removed with `--prune`.
 
-**Risk:** reranking sends up to 40 chunks per question. If the free tier also limits tokens per
-minute, one such request could be too large. The first run will show it; if so, the options are
-adding billing to the Voyage account or measuring with fewer candidates, and I ask before
-choosing.
+- A failed rerank stops the run. `SearchService` would otherwise fall back to the fused order and
+  the run would record wrong numbers for `hybrid+rerank`.
+
+**Rate limit (checked 2026-12-22):** without a payment method Voyage allows 3 requests and 10K
+tokens per minute, and refuses a rerank of 40 chunks outright. Decision: add a payment method.
+The running app is affected as well: until then its reranking fails and search returns the fused
+order.
 
 ## Answer run (`--answers`)
 
@@ -128,7 +133,7 @@ architecture diagram and full guide stay in Phase 7.
 
 ## Limits of these numbers
 
-About 100 chunks and 48 questions show large differences, not small ones: one question is 2.5
+85 chunks and 48 questions show large differences, not small ones: one question is 2.5
 points of hit rate. The dataset is written by the same author as the system and is also used to
 choose the full-text variant, so the results compare strategies; they do not predict production
 quality.
