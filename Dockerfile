@@ -12,7 +12,10 @@ COPY app ./app
 COPY alembic.ini ./
 RUN pip install .
 
-RUN useradd --create-home --uid 1000 appuser
+# /data/storage: upload storage. A new named volume mounted there copies its ownership.
+RUN useradd --create-home --uid 1000 appuser \
+    && mkdir -p /data/storage \
+    && chown appuser:appuser /data/storage
 USER appuser
 
 EXPOSE 8000

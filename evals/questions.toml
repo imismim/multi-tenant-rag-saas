@@ -1,0 +1,363 @@
+# The eval questions; the format is described in docs/specs/phase-6.md.
+# The first tag is the language group: en, uk, or cross (asked in one language, answered in
+# a document written in the other).
+
+[[question]]
+id = "returns-eu-window"
+text = "How long do EU customers have to send a lamp back if they simply don't like it?"
+document = "returns-eu.md"
+evidence = "within 23 days of delivery"
+facts = [["23"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "returns-us-window"
+text = "How many days do I have to return a product delivered in Ohio?"
+document = "returns-us.md"
+evidence = "You have 45 days from the delivery date to return a product"
+facts = [["45"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "returns-eu-fee"
+text = "What does it cost to return a normal parcel from Germany?"
+document = "returns-eu.md"
+evidence = "Returning a parcel costs 4.90 euros"
+facts = [["4.90", "4,90"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "returns-us-alaska-fee"
+text = "How much is the prepaid return label from Alaska?"
+document = "returns-us.md"
+evidence = "From Alaska, Hawaii and Canada it is 24 dollars per box"
+facts = [["24"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "damage-eu-deadline"
+text = "My lamp arrived in Spain with a broken shade. How quickly must I report it?"
+document = "returns-eu.md"
+evidence = "Tell us about transport damage within 5 days of delivery"
+facts = [["5", "five"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "restocking-us-trade"
+text = "What restocking fee applies to trade accounts in the US?"
+document = "returns-us.md"
+evidence = "A restocking fee of 15 percent applies"
+facts = [["15"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "warranty-home-duration"
+text = "How long is a lamp I bought for my living room guaranteed?"
+document = "warranty-home.md"
+evidence = "The Home warranty lasts 4 years from the date of purchase"
+facts = [["4", "four"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "warranty-pro-duration"
+text = "How many operating hours does the Professional warranty cover?"
+document = "warranty-professional.md"
+evidence = "6 years from the date of the invoice, or 30,000 operating hours"
+facts = [["30,000", "30000", "30 000"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "warranty-lost-receipt"
+text = "I threw away the receipt. Can I still make a warranty claim?"
+document = "warranty-home.md"
+evidence = "a bank statement showing the date and amount is accepted"
+facts = [["bank statement"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "warranty-pro-labour"
+text = "Does Talvik pay the electrician for swapping broken office luminaires?"
+document = "warranty-professional.md"
+evidence = "we pay 45 euros per replaced luminaire toward labour"
+facts = [["45"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "d2-timer"
+text = "After how many minutes does the desk lamp's timer turn it off?"
+document = "manual-fjell-d2.md"
+evidence = "switches itself off after 40 minutes"
+facts = [["40"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "d2-power-supply"
+text = "Which device uses the TPS-24-15?"
+document = "manual-fjell-d2.md"
+evidence = "Use only the power supply that came with the lamp, model TPS-24-15"
+facts = [["D2", "desk lamp"]]
+tags = ["en", "exact-term"]
+
+[[question]]
+id = "d2-orange-dot"
+text = "What does an orange dot on the charging surface mean?"
+document = "manual-fjell-d2.md"
+evidence = "An orange dot means that the phone is not positioned correctly"
+facts = [["position", "foreign object", "coin"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "f5-reset"
+text = "How do I restore the floor lamp to its factory settings?"
+document = "manual-fjell-f5.md"
+evidence = "press and hold the knob for 12 seconds while the lamp is on"
+facts = [["12"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "f5-module"
+text = "What is part FF5-LM8?"
+document = "manual-fjell-f5.md"
+evidence = "FF5-LM7 for the uplight and FF5-LM8 for the reading light"
+facts = [["reading light"]]
+tags = ["en", "exact-term"]
+
+[[question]]
+id = "f5-tilt"
+text = "Why does my floor lamp go dark when the dog bumps into it?"
+document = "manual-fjell-f5.md"
+evidence = "If the lamp is tilted by more than 15 degrees, it switches off at once"
+facts = [["15", "tilt"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "shipping-cancel"
+text = "How long after placing an order can I still cancel it?"
+document = "shipping.md"
+evidence = "An order can be changed or cancelled for 45 minutes after it has been placed"
+facts = [["45"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "shipping-pickup-point"
+text = "How long does the pickup point keep my parcel?"
+document = "shipping.md"
+evidence = "the parcel goes to a pickup point, where it is kept for 7 days"
+facts = [["7", "seven"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "app-error-e23"
+text = "The app shows E-23. What is wrong?"
+document = "app-guide.md"
+evidence = "| E-23 | Lamp belongs to another account |"
+facts = [["another account", "other account", "different account"]]
+tags = ["en", "exact-term"]
+
+[[question]]
+id = "app-invitation"
+text = "When does an invitation to my home in the app stop working?"
+document = "app-guide.md"
+evidence = "Invitations expire after 72 hours"
+facts = [["72", "three days", "3 days"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "hub-port"
+text = "Which port has to be open in the company firewall for the hub?"
+document = "manual-hub.md"
+evidence = "It uses port 8883 for the connection to our servers"
+facts = [["8883"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "hub-yellow"
+text = "The ring on the hub is yellow. What does that mean?"
+document = "manual-hub.md"
+evidence = "| Yellow, steady | No internet, local control works |"
+facts = [["internet"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "leave-carry-over"
+text = "What happens to vacation days I don't use by the end of the year?"
+document = "employee-leave.md"
+evidence = "Up to 6 unused days can be carried over to the next year"
+facts = [["6", "six"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "leave-parental"
+text = "How many weeks of paid leave does a new father get?"
+document = "employee-leave.md"
+evidence = "Every parent receives 18 weeks of fully paid parental leave"
+facts = [["18"]]
+tags = ["en", "paraphrase"]
+
+[[question]]
+id = "travel-own-car"
+text = "How much am I reimbursed per kilometre when I drive my own car?"
+document = "travel-expenses.md"
+evidence = "we pay 0.38 euros per kilometre"
+facts = [["0.38", "0,38"]]
+tags = ["en", "wording"]
+
+[[question]]
+id = "trade-custom-colour"
+text = "What is the minimum quantity for pendants in a custom RAL colour?"
+document = "trade-program.md"
+evidence = "in any RAL colour from a quantity of 10 pieces"
+facts = [["10", "ten"]]
+tags = ["en", "exact-term"]
+
+[[question]]
+id = "kyiv-hours"
+text = "О котрій годині шоурум зачиняється в неділю?"
+document = "showroom-kyiv.md"
+evidence = "а в неділю — з 11:00 до 17:00"
+facts = [["17:00", "17.00", "17-й", "п'ятій"]]
+tags = ["uk", "wording"]
+
+[[question]]
+id = "kyiv-pickup"
+text = "Скільки часу моє замовлення чекатиме на мене в київському магазині?"
+document = "showroom-kyiv.md"
+evidence = "Ми зберігаємо замовлення 12 днів"
+facts = [["12"]]
+tags = ["uk", "paraphrase"]
+
+[[question]]
+id = "kyiv-diagnostics"
+text = "Скільки коштує діагностика лампи перед платним ремонтом?"
+document = "showroom-kyiv.md"
+evidence = "проводимо діагностику, яка коштує 350 гривень"
+facts = [["350"]]
+tags = ["uk", "wording"]
+
+[[question]]
+id = "p3-table-height"
+text = "Як низько вішати лампу над столом у їдальні?"
+document = "manual-svitla-p3.md"
+evidence = "нижній край плафона має бути на висоті 65 сантиметрів від стільниці"
+facts = [["65"]]
+tags = ["uk", "paraphrase"]
+
+[[question]]
+id = "p3-sp3-ps1"
+text = "Що таке SP3-PS1?"
+document = "manual-svitla-p3.md"
+evidence = "Блок живлення має артикул SP3-PS1"
+facts = [["блок живлення", "блоку живлення", "блока живлення"]]
+tags = ["uk", "exact-term"]
+
+[[question]]
+id = "p3-dimmer"
+text = "Чому підвісний світильник мерехтить?"
+document = "manual-svitla-p3.md"
+evidence = "Не під'єднуйте світильник до настінного димера. Це спричиняє мерехтіння"
+facts = [["димер"]]
+tags = ["uk", "paraphrase"]
+
+[[question]]
+id = "office-kyiv-day"
+text = "Якого дня всі мусять бути в київському офісі?"
+document = "office-kyiv.md"
+evidence = "Обов'язковий день в офісі один — середа"
+facts = [["серед"]]
+tags = ["uk", "paraphrase"]
+
+[[question]]
+id = "office-kyiv-generator"
+text = "На скільки годин вистачає пального для генератора в офісі?"
+document = "office-kyiv.md"
+evidence = "Пального вистачає на 18 годин"
+facts = [["18"]]
+tags = ["uk", "wording"]
+
+[[question]]
+id = "cross-office-abroad"
+text = "How many days a year may Kyiv office staff work from another country?"
+document = "office-kyiv.md"
+evidence = "можна працювати до 40 робочих днів на рік"
+facts = [["40"]]
+tags = ["cross", "en-uk"]
+
+[[question]]
+id = "cross-kyiv-consultation"
+text = "What does a lighting consultation at the Kyiv showroom cost?"
+document = "showroom-kyiv.md"
+evidence = "Вона триває 75 хвилин і коштує 900 гривень"
+facts = [["900"]]
+tags = ["cross", "en-uk"]
+
+[[question]]
+id = "cross-p3-bathroom"
+text = "How far from the shower must the Svitla P3 pendant be installed?"
+document = "manual-svitla-p3.md"
+evidence = "не ближче ніж за 60 сантиметрів від душу або ванни"
+facts = [["60"]]
+tags = ["cross", "en-uk"]
+
+[[question]]
+id = "cross-sick-note"
+text = "З якого дня хвороби потрібна довідка від лікаря?"
+document = "employee-leave.md"
+evidence = "A doctor's certificate is needed from the fourth calendar day of illness"
+facts = [["четверт", "4"]]
+tags = ["cross", "uk-en"]
+
+[[question]]
+id = "cross-hub-range"
+text = "Скількома світильниками може керувати один Talvik Hub?"
+document = "manual-hub.md"
+evidence = "Control up to 64 lamps from outside your home"
+facts = [["64"]]
+tags = ["cross", "uk-en"]
+
+[[question]]
+id = "cross-hotel"
+text = "Який ліміт на готель у відрядженні?"
+document = "travel-expenses.md"
+evidence = "The limit is 140 euros per night including breakfast"
+facts = [["140"]]
+tags = ["cross", "uk-en"]
+
+[[question]]
+id = "none-world-cup"
+text = "Who won the football World Cup in 1998?"
+tags = ["en", "off-topic"]
+
+[[question]]
+id = "none-sourdough"
+text = "How do I make a sourdough starter?"
+tags = ["en", "off-topic"]
+
+[[question]]
+id = "none-python"
+text = "How do I reverse a list in Python?"
+tags = ["en", "off-topic"]
+
+[[question]]
+id = "none-everest"
+text = "Яка висота гори Еверест?"
+tags = ["uk", "off-topic"]
+
+[[question]]
+id = "none-ceo"
+text = "What is the name of Talvik's chief executive?"
+tags = ["en", "not-covered"]
+
+[[question]]
+id = "none-d2-price"
+text = "How much does the Fjell D2 desk lamp cost?"
+tags = ["en", "not-covered"]
+
+[[question]]
+id = "none-showroom-paris"
+text = "What are the opening hours of the Talvik store in Paris?"
+tags = ["en", "not-covered"]
+
+[[question]]
+id = "none-salary-review"
+text = "Коли в Talvik переглядають зарплати?"
+tags = ["uk", "not-covered"]
