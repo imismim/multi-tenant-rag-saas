@@ -49,3 +49,5 @@ jobs:
       - name: Migrations apply and roll back
         run: alembic upgrade head && alembic downgrade base && alembic upgrade head
       - run: pytest -q
+      - name: Retrieval evals do not regress (recorded responses, no API key)
+        run: python -m evals.run --check
